@@ -18,8 +18,8 @@ public enum LabDock
 
 /// <summary>
 ///     One menu a Lab adds to its window's menu bar (the window has the standard ones: File, Edit, Lab, Value, View). A menu whose header
-///     is "_File" or "_Edit" is the Lab's own content for that menu (the window adds New Window and Close to File); the others are
-///     added between Edit and Lab.
+///     is "_File" or "_Edit" is the Lab's own content for that menu (the window adds New Window and Close to File); one whose header is
+///     "_View" goes at the top of the window's View menu, above the panes; the others are added between Edit and Lab.
 /// </summary>
 /// <param name="Header">The menu's text ("_Rules"); a leading "_" makes the next letter the access key.</param>
 /// <param name="Items">The entries in order; a null entry is a separator.</param>
@@ -154,6 +154,12 @@ public interface ILabSession : INotifyPropertyChanged, IDisposable
     ///     after <see cref="BuildMainView" />.
     /// </summary>
     UIElement? BuildTopBar() => null;
+
+    /// <summary>
+    ///     Null (the default): the main view fills the middle of the window under the Lab's name. Given: the main view is a pane with this title
+    ///     ("Browser"), listed in the View menu with the others, that can be floated in a window of its own and docked back.
+    /// </summary>
+    string? MainPaneTitle => null;
 
     /// <summary>
     ///     Changes when the default arrangement of the panes does, so windows saved with the old one do not keep it (the saved layout is

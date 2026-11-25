@@ -46,12 +46,11 @@ public class MenuGroupTests
     [TestCase(MenuGroups.ExitCmds, "file.exit")]
     [TestCase(MenuGroups.UndoRedo, "edit.undo")]
     [TestCase(MenuGroups.ClipboardCmds, "edit.paste")]
-    [TestCase(MenuGroups.ConnectionMgmt, "silo.newconnection")]
+    [TestCase(MenuGroups.CreationList, "new")]
     [TestCase(MenuGroups.FormatList, "silo.archive")]
     [TestCase(MenuGroups.ExportList, "silo.export.all")]
     [TestCase(MenuGroups.ImportList, "silo.import")]
-    [TestCase(MenuGroups.AddDataCmds, "silo.adddata")]
-    [TestCase(MenuGroups.NewDiagramCmds, "diagram.new")]
+    [TestCase(MenuGroups.AddDataCmds, "silo.importcert")]
     [TestCase(MenuGroups.AboutCmds, "help.about")]
     public void The_stock_commands_are_in_their_groups(string group, string id)
     {

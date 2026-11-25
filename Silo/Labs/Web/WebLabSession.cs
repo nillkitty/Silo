@@ -10,6 +10,7 @@ using Serilog;
 using Silo.Labs.Web;
 using Silo.Providers.Document;
 using Silo.Providers.Format;
+using Silo.Providers.Format.Mail;
 using Silo.Providers.Reflection;
 
 namespace Silo.Labs;

@@ -32,7 +32,10 @@ public sealed class SiloSettings<T> where T : class, new()
     /// <summary>Whether the current person may change them (the Silo is writable).</summary>
     public bool IsWritable => IsAvailable && ActiveSilo?.IsWritable != false;
 
-    private Stored<T> Row => new(Key, StoredScope.Shared, () => Store);
+    /// <summary>Whose they are: the Silo's (everyone's), or the current person's own in it.</summary>
+    public StoredScope Scope { get; }
+
+    private Stored<T> Row => new(Key, Scope, () => Store);
 
     /// <summary>The stored settings; the defaults when nothing (or nothing readable) is stored, or no Silo is open.</summary>
     public T Load()
@@ -55,6 +58,40 @@ public sealed class SiloSettings<T> where T : class, new()
 
         var value = Load();
         change(value);
+        Set(value);
+    }
+
+    /// <param name="name">The part of the key after <see cref="KeyPrefix" />: <c>silo.security</c>.</param>
+    /// <param name="scope">Whose they are (the Silo's unless said otherwise).</param>
+    public SiloSettings(string name, StoredScope scope = StoredScope.Shared)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        Key   = KeyPrefix + name;
+        Scope = scope;
+    }
+
+    /// <summary>Whether anything is stored (a value that was never set reads as the defaults).</summary>
+    public bool Exists
+    {
+        get
+        {
+            try
+            {
+                return IsAvailable && Row.TryGet(out var value) && value is not null;
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "The settings {key} could not be read", Key);
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Stores <paramref name="value" /> as it is. Does nothing when no Silo is open.</summary>
+    public void Set(T value)
+    {
+        if (!IsAvailable) return;
+
         try
         {
             Row.Set(value);
@@ -64,13 +101,6 @@ public sealed class SiloSettings<T> where T : class, new()
             Log.Warning(ex, "The settings {key} could not be saved", Key);
             App.Alert(ex, "Saving the settings");
         }
-    }
-
-    /// <param name="name">The part of the key after <see cref="KeyPrefix" />: <c>silo.security</c>.</param>
-    public SiloSettings(string name)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        Key = KeyPrefix + name;
     }
 }
 
@@ -157,6 +187,18 @@ public static class UserSettings
 
     /// <summary>Settings ▸ User Settings ▸ Developer Settings.</summary>
     public static SettingsFile<DeveloperSettings> Developer { get; } = new("developer.json");
+
+    /// <summary>Settings ▸ User Settings ▸ Display Preferences.</summary>
+    public static SettingsFile<DisplayPreferences> Display { get; } = new("display.json");
+
+    /// <summary>Settings ▸ User Settings ▸ Personalization.</summary>
+    public static SettingsFile<PersonalizationSettings> Personalization { get; } = new("personalization.json");
+
+    /// <summary>The person's Personalization as copied into the active Silo (Silo ▸ User Prefs): theirs alone.</summary>
+    public static SiloSettings<PersonalizationSettings> SiloPersonalization { get; } = new("user.personalization", StoredScope.Personal);
+
+    /// <summary>The active Silo's Personalization for everyone who has not copied their own into it (Silo ▸ Default User Prefs).</summary>
+    public static SiloSettings<PersonalizationSettings> SiloDefaultPersonalization { get; } = new("user.personalizationDefault");
 
     /// <summary>
     ///     Whether a Ctrl+right-click may show the design menu: the authoring context menu is on, or (at Developer level or

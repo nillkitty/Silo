@@ -1,4 +1,4 @@
-﻿using System.Windows.Controls;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -10,6 +10,8 @@ internal static class SchemaColors
 {
     private static readonly Brush Purple = LabUi.Frozen(0xB0, 0x5D, 0xD6);
     private static readonly Brush Teal   = LabUi.Frozen(0x2D, 0xB8, 0xC4);
+    private static readonly Brush Pink   = LabUi.Frozen(0xE0, 0x6C, 0x9F);
+    private static readonly Brush Indigo = LabUi.Frozen(0x6C, 0x63, 0xFF);
 
     public static Brush Of(ConstructKind kind)
     {
@@ -21,6 +23,8 @@ internal static class SchemaColors
                    ConstructKind.Syntax       => Purple,
                    ConstructKind.Unit         => Teal,
                    ConstructKind.UnitRelation => LabUi.Gray,
+                   ConstructKind.Constructor  => Pink,
+                   ConstructKind.Function     => Indigo,
                    _                          => LabUi.Gray
                };
     }
@@ -59,14 +63,10 @@ internal sealed class SchemaView : Grid
         _editor  = new SchemaEditor(session);
 
         var bar = new WrapPanel { Margin = new Thickness(6, 4, 6, 4) };
-        foreach (var kind in new[] { ConstructKind.Class, ConstructKind.Attribute, ConstructKind.Enum, ConstructKind.Syntax, ConstructKind.Unit, ConstructKind.UnitRelation })
-        {
-            var k = kind;
-            var b = LabUi.Button("+ " + kind.Title(), () => _session.AddConstruct(k), $"Add a {kind.Title().ToLowerInvariant()} to the draft", icon: kind.IconKey());
-            b.BorderBrush     = SchemaColors.Of(kind);
-            b.BorderThickness = new Thickness(0, 0, 0, 2);
-            bar.Children.Add(b);
-        }
+        // one button for everything that can be added: the kinds, then reading a protocol in
+        var add = LabUi.Button("+ Add ▾", () => { }, "Add a class, attribute, enum, syntax, unit, constructor, function or the protocol's rules to the draft", icon: "TbNew");
+        add.Click += (_, _) => AddMenu(add);
+        bar.Children.Add(add);
 
         _connect = new System.Windows.Controls.Primitives.ToggleButton { Content = ToggleContent("Connect", "Link"), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(8, 0, 2, 0), ToolTip = "Join two classes: click the one that inherits, then its base class (hold Ctrl for an auxiliary class it includes)" };
         _connect.Checked   += (_, _) => StartConnect();
@@ -92,25 +92,38 @@ internal sealed class SchemaView : Grid
 
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        // objects and types | splitter | the diagram | splitter | the editor
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(260), MinWidth = 160 });
+        ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(360), MinWidth = 240 });
 
-        SetColumnSpan(bar, 3);
+        SetColumnSpan(bar, 5);
         Children.Add(bar);
+
+        var objects = new SchemaObjectsPane(session);
+        SetRow(objects, 1);
+        Children.Add(objects);
+
+        var leftSplitter = new GridSplitter { Width = 5, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, ResizeDirection = GridResizeDirection.Columns };
+        SetRow(leftSplitter, 1);
+        SetColumn(leftSplitter, 1);
+        Children.Add(leftSplitter);
 
         var scroll = new ScrollViewer { Content = _canvas, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         scroll.SetResourceReference(BackgroundProperty, "Theme.Background");
         SetRow(scroll, 1);
+        SetColumn(scroll, 2);
         Children.Add(scroll);
 
         var splitter = new GridSplitter { Width = 5, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, ResizeDirection = GridResizeDirection.Columns };
         SetRow(splitter, 1);
-        SetColumn(splitter, 1);
+        SetColumn(splitter, 3);
         Children.Add(splitter);
 
         SetRow(_editor, 1);
-        SetColumn(_editor, 2);
+        SetColumn(_editor, 4);
         Children.Add(_editor);
 
         session.Changed          += (_, _) => Dispatcher.InvokeAsync(Redraw);
@@ -130,6 +143,44 @@ internal sealed class SchemaView : Grid
                        if (e.Key == Key.Escape && _connect.IsChecked == true) _connect.IsChecked = false;
                    };
         Redraw();
+    }
+
+    /// <summary>The Add menu: each kind with its icon and colour (the selected class gets a new attribute; a selected constructor's type gets a new constructor), then reading a protocol in.</summary>
+    private void AddMenu(FrameworkElement anchor)
+    {
+        var menu = new ContextMenu { PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (var kind in ConstructKinds.Addable)
+        {
+            var k = kind;
+            if (kind == ConstructKind.Constructor) menu.Items.Add(new Separator());
+            var item = new MenuItem
+                       {
+                           Header  = kind.Title(),
+                           Icon    = LabUi.Icon(kind.IconKey(), 14),
+                           ToolTip = kind switch
+                                     {
+                                         ConstructKind.Constructor => "A constructor of a protocol type (a TL combinator under ---types---)",
+                                         ConstructKind.Function    => "A function of the protocol (a TL combinator under ---functions---)",
+                                         ConstructKind.Protocol    => "The protocol's rules: its dialect and how its ids are hashed",
+                                         _                         => $"Add a {kind.Title().ToLowerInvariant()} to the draft"
+                                     },
+                           BorderBrush     = SchemaColors.Of(kind),
+                           BorderThickness = new Thickness(3, 0, 0, 0)
+                       };
+            item.Click += (_, _) => _session.AddConstruct(k);
+            menu.Items.Add(item);
+        }
+
+        menu.Items.Add(new Separator());
+        foreach (var command in _session.ContextActions.Where(c => c.Id is "import-tl" or "paste-tl"))
+        {
+            var cmd  = command;
+            var item = new MenuItem { Header = cmd.Header, Icon = cmd.IconKey is { } icon ? LabUi.Icon(icon, 14) : null, ToolTip = cmd.ToolTip };
+            item.Click += (_, _) => cmd.Command.Execute(null);
+            menu.Items.Add(item);
+        }
+
+        menu.IsOpen = true;
     }
 
     private void ShowMenu(FrameworkElement anchor)
@@ -206,7 +257,7 @@ internal sealed class SchemaView : Grid
 
         if (layout.Nodes.Count == 0)
         {
-            var empty = LabUi.Label("The draft is empty. Add a class, attribute, enum, syntax or unit with the buttons above, or start from a template (Lab menu).", muted: true, wrap: true);
+            var empty = LabUi.Label("The draft is empty. Add a class, attribute, enum, syntax, unit, or a protocol's constructors and functions with + Add above; read a protocol in (+ Add, Import TL), or start from a template (Lab menu).", muted: true, wrap: true);
             empty.Width = 420;
             Canvas.SetLeft(empty, 20);
             Canvas.SetTop(empty, 20);

@@ -1,5 +1,6 @@
-﻿using Serilog;
+using Serilog;
 using Silo.Bindings;
+using Silo.Commanding;
 using Silo.DbModel.Worlds;
 using Silo.Design;
 using Silo.Drawio;
@@ -70,41 +71,13 @@ public static class ExplorerTree
                      {
                          ExpandByDefault = true,
                          DocKey          = TablesDocKey,
+                         NewLocation     = NewLocations.Tables,
                          Open            = () => new TablesView(),
                          Details = () =>
                                    [
                                        ("Contains",
                                         "Tables typed or pasted into this Silo"),
                                        ("World", "Local")
-                                   ],
-                         Actions = () =>
-                                   [
-                                       new
-                                           ExplorerAction("New _rich text table",
-                                                          () =>
-                                                              TableEditors
-                                                                 .CreateAndOpen(silo,
-                                                                                TableTemplate
-                                                                                   .RichText)),
-                                       new
-                                           ExplorerAction("New _plain table",
-                                                          () =>
-                                                              TableEditors
-                                                                 .CreateAndOpen(silo,
-                                                                                TableTemplate
-                                                                                   .PlainText)),
-                                       new
-                                           ExplorerAction("New _typed table",
-                                                          () =>
-                                                              TableEditors
-                                                                 .CreateAndOpen(silo,
-                                                                                TableTemplate
-                                                                                   .Typed)),
-                                       new
-                                           ExplorerAction("New table from _clipboard...",
-                                                          () =>
-                                                              TablePaste
-                                                                 .AsNewTable(silo))
                                    ]
                      };
 
@@ -116,6 +89,7 @@ public static class ExplorerTree
                     {
                         Realm           = Realm.World, WorldKey = LocalWorld.Key,
                         ExpandByDefault = true,
+                        NewLocation     = NewLocations.Tables,
                         Details = () =>
                                   [
                                       ("Key", LocalWorld.Key),
@@ -214,20 +188,13 @@ public static class ExplorerTree
         var folder = new ExplorerNode("diagrams", "Diagrams", "Folder", "FlowDiagram")
                      {
                          ExpandByDefault = true,
+                         NewLocation     = NewLocations.Diagrams,
                          Details = () =>
                                    [
                                        ("Contains",
                                         "Diagrams drawn in this Silo (draw.io)"),
                                        ("Count",
                                         list.Count.ToString())
-                                   ],
-                         Actions = () =>
-                                   [
-                                       new
-                                           ExplorerAction("_New diagram...",
-                                                          () =>
-                                                              DiagramActions
-                                                                 .New(silo))
                                    ]
                      };
 
@@ -312,6 +279,7 @@ public static class ExplorerTree
 
         var folder = new ExplorerNode("bindings", "Data bindings", "Folder", "DataBindings")
                      {
+                         NewLocation = NewLocations.Bindings,
                          Details = () =>
                                    [
                                        ("Contains",
@@ -321,14 +289,6 @@ public static class ExplorerTree
                                        ("Count",
                                         list.Count
                                             .ToString())
-                                   ],
-                         Actions = () =>
-                                   [
-                                       new
-                                           ExplorerAction("_New data binding...",
-                                                          () =>
-                                                              DataBindingActions
-                                                                 .New(silo))
                                    ]
                      };
 
@@ -408,6 +368,7 @@ public static class ExplorerTree
         var types = new ExplorerNode("types", "Types", "Folder", "DataModel")
                     {
                         ExpandByDefault = true,
+                        NewLocation     = NewLocations.Types,
                         Details = () =>
                                   [
                                       ("Contains",
@@ -437,6 +398,7 @@ public static class ExplorerTree
                      {
                          ExpandByDefault = true,
                          DocKey          = EnumsDocKey,
+                         NewLocation     = NewLocations.Enums,
                          Open            = () => new EnumsView(),
                          Details = () =>
                                    [
@@ -445,14 +407,6 @@ public static class ExplorerTree
                                        ("Count",
                                         list.Count.ToString()),
                                        ("Referred to as", "enum:Name")
-                                   ],
-                         Actions = () =>
-                                   [
-                                       new
-                                           ExplorerAction("_New enum...",
-                                                          () =>
-                                                              DefinitionActions
-                                                                 .NewEnum(silo))
                                    ]
                      };
 
@@ -578,6 +532,7 @@ public static class ExplorerTree
                      {
                          ExpandByDefault = false,
                          DocKey          = SyntaxesDocKey,
+                         NewLocation     = NewLocations.Syntaxes,
                          Open            = () => new SyntaxesView(),
                          Details = () =>
                                    [
@@ -590,11 +545,6 @@ public static class ExplorerTree
                                    ],
                          Actions = () =>
                                    [
-                                       new
-                                           ExplorerAction("_New syntax...",
-                                                          () =>
-                                                              DefinitionActions
-                                                                 .NewSyntax(silo)),
                                        new
                                            ExplorerAction("_Restore predefined syntaxes",
                                                           () =>

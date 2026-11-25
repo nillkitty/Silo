@@ -48,8 +48,8 @@ public class DrawioCanvasTool : ToolBase
     /// <summary>The (single) canvas tool, once it exists; the Explorer opens diagrams through it.</summary>
     public static DrawioCanvasTool? Current { get; private set; }
 
-    /// <summary>The canvas opens as a pane in the dock area, which can be dragged out into its own window.</summary>
-    protected override bool UsesPane => true;
+    /// <summary>The canvas opens as a document tab, like a file in an editor (and can be dragged out like any tab).</summary>
+    protected override bool UsesDocument => true;
 
     public DrawioCanvasTool() : base("drawiocanvas")
     {

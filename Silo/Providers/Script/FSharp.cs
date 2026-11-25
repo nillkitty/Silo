@@ -10,7 +10,7 @@ namespace Silo.Providers.Script;
 ///     <c>host.Progress "x"</c>, <c>host.Warning "x"</c>, <c>host.Error "x"</c>, <c>host.WriteLine "x"</c>, <c>host.Output x</c>.
 /// </summary>
 [Transient(typeof(IScriptProvider))]
-public class FSharp : IScriptProvider, IInProcScriptHost
+public partial class FSharp : IScriptProvider, IInProcScriptHost
 {
     public string? DisplayName       => "F#";
     public string  FileExtension     => "fsx";
@@ -23,7 +23,7 @@ public class FSharp : IScriptProvider, IInProcScriptHost
         return new FSharpContext();
     }
 
-    private sealed class FSharpContext : ScriptContextBase
+    private sealed partial class FSharpContext : ScriptContextBase
     {
         private readonly HashSet<string>                  _names = [];
         private readonly Fsi.FsiEvaluationSession       _session;
@@ -55,6 +55,12 @@ public class FSharp : IScriptProvider, IInProcScriptHost
         }
 
         protected override Task<ScriptResult> ExecuteAsync(string script, CancellationToken cancel)
+        {
+            // the session does one thing at a time: a check of the assist that is running finishes first (see FSharp.Assist.cs)
+            lock (_check) return Evaluate(script, cancel);
+        }
+
+        private Task<ScriptResult> Evaluate(string script, CancellationToken cancel)
         {
             var (outcome, diagnostics) = _session.EvalInteractionNonThrowing(script, FSharpOption<CancellationToken>.Some(cancel));
 

@@ -87,7 +87,8 @@ public static class IconCatalog
     private static void AddFrom(ResourceDictionary dictionary, string origin, Action<IconEntry> add)
     {
         foreach (DictionaryEntry entry in dictionary)
-            if (entry.Key is string key && entry.Value is Geometry g)
+            // a two-tone icon's accent is a part of that icon, not an icon of its own
+            if (entry.Key is string key && entry.Value is Geometry g && !key.EndsWith(IconAccents.Suffix, StringComparison.Ordinal))
                 add(new IconEntry(key, origin, g, null));
 
         // in the order WPF looks a key up (the last merged dictionary wins), so a key in several is listed with the geometry the app draws

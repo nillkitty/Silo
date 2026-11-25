@@ -1,3 +1,4 @@
+using Silo.Model;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
 using Silo.Views;
@@ -44,7 +45,7 @@ public record AppNavItem(string Text, Geometry? Icon, string Description, AppVie
 ///     are wired to a real data source yet (see <see cref="EntityListView" />'s own remarks), so
 ///     each is built with just its entity name for now.
 /// </remarks>
-public static class AppNavTree
+public static partial class AppNavTree
 {
     // The tree is not one fixed list any more: what sits at the top depends on which Silos are open (see
     // MainWindow.xaml.cs's SyncNav), so the pieces are built separately. Inbox, Settings and Profile do not depend on
@@ -58,12 +59,14 @@ public static class AppNavTree
     }
 
     /// <summary>One open Silo: its own views, in the order of the navigation design.</summary>
-    public static AppNavNode BuildSilo()
+    public static AppNavNode BuildSilo(OpenSilo open)
     {
         return _group("Silo", "SiloCube", null, silo => new[]
                                                          {
                                                              _leaf("Search", "Search", silo,
                                                                    view: _view("Search", () => new PlaceholderView("Search"))),
+                                                             _buildMetaverse(silo, open),
+                                                             _buildConnectorSpace(silo, open),
                                                              _leaf("Universe", "Nodes", silo,
                                                                    view: _view("Universe", () => new PlaceholderView("Universe"))),
 
@@ -224,10 +227,9 @@ public static class AppNavTree
                                                                       _leaf("Movements", "Transfer1", connections),
                                                                       _leaf("Jobs", "Folder17", connections,
                                                                             view: _view("Job Controller",
-                                                                                        () => new PlaceholderView("Job Controller"))),
-                                                                      _leaf("Connector Space", "Database5", connections,
-                                                                            view: _view("Connector Space",
-                                                                                        () => new PlaceholderView("Connector Space")))
+                                                                                        () => new PlaceholderView("Job Controller")))
+
+                                                                      // Connector Space belongs to a Silo: it is under each Silo's node (see _buildConnectorSpace)
                                                                   });
     }
 
@@ -307,9 +309,11 @@ public static class AppNavTree
                                                                                   "Options for developing and debugging extensions.",
                                                                                   SettingsAudience.Developer, () => new DeveloperPane()),
                                                                          _setting("Display Preferences", "Opacity", user,
-                                                                                  "Theme, icon size and how things are shown."),
+                                                                                  "What is shown: full names, copy commands, and the authoring and developer indicators.",
+                                                                                  SettingsAudience.Any, () => new DisplayPreferencesPane()),
                                                                          _setting("Personalization", "Design", user,
-                                                                                  "Your names, labels and layout customisations.")
+                                                                                  "Fonts and colours, theme, window layouts, units, external apps, folders and recent Silos.",
+                                                                                  SettingsAudience.Any, () => new PersonalizationPane())
                                                                      }),
                                               _settingsGroup("App Settings", "Settings", settings,
                                                              "Settings of the Silo app on this computer.",

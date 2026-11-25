@@ -113,6 +113,28 @@ public class FileActions : IActionProvider<FileModel>
                                                                                      ], LinkGroup, toolTip: "The place the link points to");
     }
 
+    /// <summary>The playground language of a script file's extension; null for a file that is not one.</summary>
+    private static string? PlaygroundLanguage(string extension) => extension switch
+                                                                   {
+                                                                       ".csx"         => "csharp",
+                                                                       ".fsx"         => "fsharp",
+                                                                       ".ps1"         => "powershell",
+                                                                       ".sql"         => "sql",
+                                                                       _              => null
+                                                                   };
+
+    private static void OpenInPlayground(string path, string language)
+    {
+        try
+        {
+            Notebooks.PlaygroundDocuments.New(language, File.ReadAllText(path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            App.Status($"{Path.GetFileName(path)} could not be read: {ex.Message}");
+        }
+    }
+
     public IEnumerable<ProvidedCommand> GetCommands(FileModel f)
     {
         bool isLink = f.IsLink;
@@ -137,8 +159,19 @@ public class FileActions : IActionProvider<FileModel>
         }
         else if (!isLink)
         {
+            // a Jupyter notebook opens as one (its cells run here); a script can be tried in a playground
+            string extension = Path.GetExtension(f.Path).ToLowerInvariant();
+            bool   notebook  = extension == ".ipynb";
+            if (notebook)
+                yield return ProvidedCommand.From("file.notebook", "Open as _Notebook", () => Notebooks.NotebookDocuments.OpenFile(f.Path), Notebooks.NotebookIcons.Notebook,
+                                                  toolTip: "Open the notebook in Silo and run its cells (C#, F#, PowerShell, SQL)", group: FileGroup) with { IsDefault = true };
+            if (PlaygroundLanguage(extension) is { } language)
+                yield return ProvidedCommand.From("file.playground", "Try in _Playground", () => OpenInPlayground(f.Path, language), Notebooks.NotebookIcons.Playground,
+                                                  toolTip: "Copy the script into a new playground, where it runs as you change it", group: FileGroup,
+                                                  placement: CommandPlacement.Menu);
+
             yield return ProvidedCommand.Of("file.launch", new LaunchFileCommand(f), null, FileGroup, CommandPlacement.Both,
-                                            isDefault: true);
+                                            isDefault: !notebook);
             yield return ProvidedCommand.Of("file.openwith", new OpenWithFileCommand(f), null, FileGroup);
             yield return ProvidedCommand.From("file.texteditor", "Open in _Text Editor", () => TextEditors.OpenFile(f.Path), "SourceCode",
                                               toolTip:

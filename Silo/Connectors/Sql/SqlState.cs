@@ -3,11 +3,13 @@
 /// <summary>
 ///     Base class for SQL connection states
 /// </summary>
-public abstract record SqlState
+public abstract record SqlState : IConnectionState
 {
     public         TimeSpan Duration    => DateTime.Now - Time;
     public virtual bool     IsBusy      => false;
     public virtual bool     IsConnected => false;
+    public virtual bool     IsFailed    => false;
+    public         bool     IsDisposed  => false;
     public         DateTime Time        { get; } = DateTime.Now;
 }
 
@@ -48,6 +50,8 @@ public record Connected(Uri Uri) : SqlState
 /// </summary>
 public record Failed(Exception Error) : SqlState
 {
+    public override bool IsFailed => true;
+
     public override string ToString()
     {
         return $"Failed: {Error.Message}";

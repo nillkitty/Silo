@@ -23,6 +23,10 @@ public class ShellExecutor : IShellExecute
 
     public Task ShellExecute(string path)
     {
+        // a file of a kind the person chose a program for (Settings ▸ User Settings ▸ Personalization ▸ External Apps)
+        if (Silo.Settings.UserSettings.Personalization.Value.ExternalApps.ProgramFor(path) is { } program && global::System.IO.File.Exists(path))
+            return Run(path, new ProcessStartInfo(program) { UseShellExecute = false, ArgumentList = { path } }, $"open {path} with {program}");
+
         return Run(path, new ProcessStartInfo(path) { UseShellExecute = true }, $"open {path}");
     }
 

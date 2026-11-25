@@ -153,8 +153,21 @@ public static class ContextCommands
             Log.Warning(ex, "Getting the registered commands of {model} failed", chain.LastOrDefault()?.GetType().Name);
         }
 
-        // every Explorer node can be refreshed (F5), whatever else it offers
-        if (chain.OfType<ExplorerNode>().FirstOrDefault() is { } explorerNode) NodeCommandHub.AddRefresh(result, explorerNode);
+        if (chain.OfType<ExplorerNode>().FirstOrDefault() is { } explorerNode)
+        {
+            // a container's New menu, first: what can be made in it (the Silo's own node: everything)
+            try
+            {
+                if (NewItems.Menu(App.Instance?.ActiveSilo, NewItems.LocationOf(explorerNode)) is { } newMenu) result.Insert(0, NodeCommand.From(newMenu));
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Building the New menu of {Node} failed", explorerNode.Key);
+            }
+
+            // every Explorer node can be refreshed (F5), whatever else it offers
+            NodeCommandHub.AddRefresh(result, explorerNode);
+        }
 
         return Order(result);
     }

@@ -101,6 +101,27 @@ public abstract class ScriptContextBase : IScriptContext, IDisposable
 
     public abstract bool AddVariable(string name, object value);
 
+    private volatile CancellationTokenSource? _running;
+
+    /// <summary>Whether a script is running now (an assist that cannot share the runtime with it answers nothing meanwhile).</summary>
+    protected bool IsRunning => _running is not null;
+
+    /// <summary>
+    ///     Asks the script that is running to stop. A runtime that watches its token (DuckDB, Roslyn between statements, PowerShell
+    ///     between commands) stops; the run then ends as failed. Nothing happens when no script is running.
+    /// </summary>
+    public void Cancel()
+    {
+        try
+        {
+            _running?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // it ended meanwhile
+        }
+    }
+
     public async Task<IScriptResult> RunAsync(string script)
     {
         await _gate.WaitAsync();
@@ -110,6 +131,7 @@ public abstract class ScriptContextBase : IScriptContext, IDisposable
 
             ScriptResult result;
             using var cts = new CancellationTokenSource();
+            _running = cts;
             try
             {
                 var task = Task.Run(() => ExecuteAsync(script, cts.Token));
@@ -125,10 +147,19 @@ public abstract class ScriptContextBase : IScriptContext, IDisposable
                     result = await task;
                 }
             }
+            catch (OperationCanceledException ex) when (cts.IsCancellationRequested)
+            {
+                RaiseError("Stopped");
+                result = ScriptResult.Failed(ex, "Stopped");
+            }
             catch (Exception ex)
             {
                 RaiseError(ex);
                 result = ScriptResult.Failed(ex, ex.Message);
+            }
+            finally
+            {
+                _running = null;
             }
 
             ScriptCompleted?.Invoke(this, result);

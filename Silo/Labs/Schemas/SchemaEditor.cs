@@ -1,4 +1,4 @@
-﻿using System.Windows.Controls;
+using System.Windows.Controls;
 using System.Windows.Input;
 using Silo.Providers.Definitions;
 using Silo.Labs.Web;
@@ -115,6 +115,13 @@ internal sealed class SchemaEditor : ContentControl
                 break;
             case ConstructKind.Syntax:
                 SyntaxParts(panel, item);
+                break;
+            case ConstructKind.Constructor:
+            case ConstructKind.Function:
+                CombinatorParts(panel, item);
+                break;
+            case ConstructKind.Protocol:
+                ProtocolParts(panel);
                 break;
         }
 
@@ -398,6 +405,127 @@ internal sealed class SchemaEditor : ContentControl
 
         panel.Children.Add(grid);
         panel.Children.Add(LabUi.Bar(LabUi.Button("Add value", () => Move(_session.AddValue), "Add a value, numbered as the Enums window would", icon: "Token")));
+    }
+
+    // ---- constructor, function: parameters and id -------------------------------------------------------
+
+    private void CombinatorParts(StackPanel panel, SchemaConstruct c)
+    {
+        var rules = ProtocolRules.Of(_session.Draft);
+
+        panel.Children.Add(LabUi.Heading("Parameters"));
+        if (c.Values.Count == 0)
+        {
+            var none = LabUi.Label("None.", muted: true);
+            none.Margin = new Thickness(8, 0, 8, 2);
+            panel.Children.Add(none);
+        }
+
+        Action? refresh = null; // the declaration and its id, as they are now (set below)
+        var grid = new Grid { Margin = new Thickness(6, 0, 6, 0) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (int i = 0; i < c.Values.Count; i++)
+        {
+            int at = i;
+            var p  = c.Values[i];
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var name = new TextBox { Text = p.Name, ToolTip = "The parameter's name (_ for one without: a bare # or [ t ])", FontFamily = LabUi.Mono, Margin = new Thickness(1) };
+            var type = new TextBox { Text = p.Value ?? string.Empty, ToolTip = "Its type: int, string, Vector<long>, User, flags.0?string (present when bit 0 of flags is set), # (a flags field)", FontFamily = LabUi.Mono, Margin = new Thickness(1) };
+            var desc = new TextBox { Text = p.Description ?? string.Empty, ToolTip = "What it is", Margin = new Thickness(1) };
+            void Changed()
+            {
+                _session.SetValue(at, name.Text, type.Text, desc.Text);
+                refresh?.Invoke();
+            }
+
+            name.TextChanged += (_, _) => Changed();
+            type.TextChanged += (_, _) => Changed();
+            desc.TextChanged += (_, _) => Changed();
+
+            var tools = new StackPanel { Orientation = Orientation.Horizontal };
+            tools.Children.Add(Small("ArrowUp", () => Move(() => _session.MoveValue(at, -1)), "Move up (the order is part of the id)"));
+            tools.Children.Add(Small("ArrowDown", () => Move(() => _session.MoveValue(at, 1)), "Move down"));
+            tools.Children.Add(Small("Remove", () => Move(() => _session.RemoveValue(at)), "Take the parameter out"));
+
+            foreach (var (box, column) in new (UIElement, int)[] { (name, 0), (type, 1), (desc, 2), (tools, 3) })
+            {
+                Grid.SetRow(box, i);
+                Grid.SetColumn(box, column);
+                grid.Children.Add(box);
+            }
+        }
+
+        panel.Children.Add(grid);
+        panel.Children.Add(LabUi.Bar(LabUi.Button("Add parameter", () => Move(_session.AddValue), "Add a parameter at the end", icon: "Plus")));
+
+        // the declaration, and where its id comes from
+        panel.Children.Add(LabUi.Heading("Declaration"));
+        var declaration = LabUi.Label(string.Empty, mono: true, wrap: true);
+        declaration.Margin = new Thickness(8, 2, 8, 2);
+        panel.Children.Add(declaration);
+
+        var hint = LabUi.Label(string.Empty, muted: true, wrap: true);
+        hint.Margin = new Thickness(8, 2, 8, 2);
+        panel.Children.Add(hint);
+
+        refresh = () =>
+                  {
+                      declaration.Text = ProtocolHash.Declaration(c, rules);
+                      hint.Text = ProtocolHash.Computed(c, rules) is { } h
+                                      ? $"The rules ({rules.Style}) hash \"{ProtocolHash.HashInput(c, rules)}\" to {h:x8}."
+                                      : "The protocol's ids are not hashed: write the id.";
+                  };
+        refresh();
+        uint? computed = ProtocolHash.Computed(c, rules);
+
+        if (computed is { } value && ProtocolRules.Hex(c.Get("id")) is { } written && written != value)
+            panel.Children.Add(LabUi.Bar(LabUi.Button($"Use {value:x8}", () => Move(() => _session.SetProp("id", string.Empty)), "Take the written id away, so the id is the one the rules hash", icon: "Refresh")));
+        else if (computed is { } fix && !c.Has("id"))
+            panel.Children.Add(LabUi.Bar(LabUi.Button("Fix this id", () => Move(() => _session.SetProp("id", fix.ToString("x8"))), "Write the hashed id down, so it stays if the parameters or the rules change later", icon: "Pin")));
+
+        // the other cases of the same type
+        if (c.Kind == ConstructKind.Constructor)
+        {
+            var siblings = _session.Draft.Of(ConstructKind.Constructor).Where(o => !ReferenceEquals(o, c) && o.Get("result") == c.Get("result")).ToList();
+            panel.Children.Add(LabUi.Heading($"Other constructors of {c.Get("result", "?")}"));
+            var wrap = new WrapPanel { Margin = new Thickness(6, 0, 6, 0) };
+            if (siblings.Count == 0) wrap.Children.Add(LabUi.Label("None.", muted: true));
+            foreach (var s in siblings) wrap.Children.Add(LabUi.Button(s.Name, () => _session.Select(s), "Select it", icon: ConstructKind.Constructor.IconKey()));
+            wrap.Children.Add(LabUi.Button("Another", () => _session.AddConstruct(ConstructKind.Constructor), $"Add another constructor of {c.Get("result")}", icon: "Plus"));
+            panel.Children.Add(wrap);
+        }
+    }
+
+    // ---- protocol: dialects and a hash to try -----------------------------------------------------------
+
+    private void ProtocolParts(StackPanel panel)
+    {
+        panel.Children.Add(LabUi.Heading("Presets"));
+        var hint = LabUi.Label("A preset writes a dialect's rules over these; change any of them after.", muted: true, wrap: true);
+        hint.Margin = new Thickness(8, 0, 8, 2);
+        panel.Children.Add(hint);
+        panel.Children.Add(LabUi.Bar(LabUi.Button("TL (MTProto)", () => _session.ApplyPreset(ProtocolRules.TlStyle), "crc32(\"name generics params = Type\"), brackets as spaces, ?true flags left out"),
+                                     LabUi.Button("Telefrag.Storage", () => _session.ApplyPreset(ProtocolRules.StorageStyle), "crc32(\"owner.lower Type Type ...\"), no terminator, no functions")));
+
+        panel.Children.Add(LabUi.Heading("Try a declaration"));
+        var sample = new TextBox { Margin = new Thickness(6, 0, 6, 0), FontFamily = LabUi.Mono, Text = "msgs_ack msg_ids:Vector<long> = MsgsAck" };
+        var result = LabUi.Label(string.Empty, mono: true, wrap: true);
+        result.Margin = new Thickness(8, 2, 8, 2);
+        void Test() => result.Text = _session.HashOf(sample.Text);
+        sample.TextChanged += (_, _) => Test();
+        panel.Children.Add(sample);
+        panel.Children.Add(result);
+        Test();
+
+        var rules = ProtocolRules.Of(_session.Draft);
+        int combinators = _session.Draft.Items.Count(i => i.IsCombinator());
+        var tally = LabUi.Label($"{combinators} combinator(s) in {ProtocolHash.Types(_session.Draft).Count} type(s); written by hand: {_session.Draft.Items.Count(i => i.IsCombinator() && i.Has("id"))}. Ids {(rules.Hashed ? "are hashed" : "are written by hand")}.", muted: true, wrap: true);
+        tally.Margin = new Thickness(8, 6, 8, 2);
+        panel.Children.Add(tally);
     }
 
     // ---- attribute: who has it -------------------------------------------------------------------------

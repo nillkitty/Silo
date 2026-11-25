@@ -1,5 +1,4 @@
-﻿using System.IO;
-using Newtonsoft.Json.Linq;
+﻿using Newtonsoft.Json.Linq;
 using Silo.Providers.Data.Source;
 using Silo.Providers.Document;
 using Silo.Providers.Reflection;
@@ -94,8 +93,8 @@ public sealed class TextCollectionFormat : CharacterCollectionFormat
 {
     public override    string ContentType   => "text/plain";
     public override    string DisplayName   => "Characters (text)";
-    public override    string FileExtension => "txt";
-    public override    string Id            => "text";
+    public override    string FileExtension => "chars";
+    public override    string Id            => "chars";
     protected override bool   WriteBom      => true;
 
     public override string WriteText(CharacterCollection c)

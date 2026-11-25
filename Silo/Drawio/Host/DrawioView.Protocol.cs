@@ -538,6 +538,7 @@ public sealed partial class DrawioView
                 break;
 
             case SiloPluginEvent.Selection:
+                TrackSelection(m);
                 OnSiloSelection(m);
                 break;
 

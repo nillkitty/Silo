@@ -87,7 +87,18 @@ public sealed class IconKeyConverter : TypeConverter
 /// </example>
 public class AppIcon : Control
 {
-    public static readonly DependencyProperty IconProperty = DependencyProperty.Register(nameof(Icon), typeof(Geometry), typeof(AppIcon));
+    public static readonly DependencyProperty IconProperty =
+        DependencyProperty.Register(nameof(Icon), typeof(Geometry), typeof(AppIcon),
+                                    new FrameworkPropertyMetadata(null, (d, e) => d.SetValue(HasAccentPropertyKey, Silo.Design.IconAccents.Of(e.NewValue as Geometry) is not null)));
+
+    private static readonly DependencyPropertyKey HasAccentPropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(HasAccent), typeof(bool), typeof(AppIcon), new FrameworkPropertyMetadata(false));
+
+    /// <summary>
+    ///     Whether the icon is a two-tone one (see <see cref="Silo.Design.IconAccents" />): the template then draws it with a
+    ///     <see cref="TwoToneGlyph" />, the accent in its own colour, instead of all in the Foreground.
+    /// </summary>
+    public static readonly DependencyProperty HasAccentProperty = HasAccentPropertyKey.DependencyProperty;
 
     /// <summary>
     ///     The icon as data (<see cref="IconRef" />): setting it sets <see cref="Icon" /> to that key's geometry. Lets a template bind
@@ -136,11 +147,68 @@ public class AppIcon : Control
         set => SetValue(StrokeThicknessProperty, value);
     }
 
+    public bool HasAccent => (bool)GetValue(HasAccentProperty);
+
     static AppIcon()
     {
         // Falls back to searching for an implicit Style keyed off this type (see App.xaml)
         // before ever consulting a Generic.xaml theme dictionary - we don't have/need one.
         DefaultStyleKeyProperty.OverrideMetadata(typeof(AppIcon), new FrameworkPropertyMetadata(typeof(AppIcon)));
+    }
+}
+
+/// <summary>
+///     Draws a two-tone icon (<see cref="Silo.Design.IconAccents" />) the way <see cref="AppIcon" />'s Path draws a plain one -
+///     uniformly scaled and centred by the bounds of the whole icon - with the body in <see cref="Fill" /> and the accent in the
+///     inherited <see cref="Silo.Design.IconAccents.BrushProperty" /> (a badge's or a label's colour), else the icon number's palette colour.
+/// </summary>
+public sealed class TwoToneGlyph : FrameworkElement
+{
+    public static readonly DependencyProperty IconProperty =
+        DependencyProperty.Register(nameof(Icon), typeof(Geometry), typeof(TwoToneGlyph), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty FillProperty =
+        DependencyProperty.Register(nameof(Fill), typeof(Brush), typeof(TwoToneGlyph), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty AccentBrushProperty =
+        Silo.Design.IconAccents.BrushProperty.AddOwner(typeof(TwoToneGlyph),
+                                                       new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits | FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public Geometry? Icon
+    {
+        get => (Geometry?)GetValue(IconProperty);
+        set => SetValue(IconProperty, value);
+    }
+
+    public Brush? Fill
+    {
+        get => (Brush?)GetValue(FillProperty);
+        set => SetValue(FillProperty, value);
+    }
+
+    public Brush? AccentBrush
+    {
+        get => (Brush?)GetValue(AccentBrushProperty);
+        set => SetValue(AccentBrushProperty, value);
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        if (Silo.Design.IconAccents.Of(Icon) is not { } tones) return;
+
+        var bounds = tones.Icon.Bounds;
+        if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0 || ActualWidth <= 0 || ActualHeight <= 0) return;
+
+        double scale = Math.Min(ActualWidth / bounds.Width, ActualHeight / bounds.Height);
+        var    place = new Matrix();
+        place.Translate(-bounds.Left - bounds.Width / 2, -bounds.Top - bounds.Height / 2);
+        place.Scale(scale, scale);
+        place.Translate(ActualWidth / 2, ActualHeight / 2);
+
+        dc.PushTransform(new MatrixTransform(place));
+        dc.DrawGeometry(Fill, null, tones.Body);
+        dc.DrawGeometry(AccentBrush ?? tones.PaletteBrush, null, tones.Accent);
+        dc.Pop();
     }
 }
 

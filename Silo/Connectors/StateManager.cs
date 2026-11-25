@@ -31,6 +31,15 @@ public abstract class StateManager : IStateManager
     }
 }
 
+/// <summary>
+///     The state manager a connector gets when none is registered for its model: the state is what the connection itself
+///     says it is (<see cref="IConnection.State" />), when that is a <typeparamref name="TState" />.
+/// </summary>
+public sealed class ConnectionStateManager<TModel, TState> : IStateManager<TModel, TState> where TState : IConnectionState
+{
+    public TState? GetState(TModel context) => context is IConnection { State: TState state } ? state : default;
+}
+
 public class Connectionless<TModel> : StateManager<TModel, ConnectionlessState>
 {
     private ConnectionlessState _state = new(false);

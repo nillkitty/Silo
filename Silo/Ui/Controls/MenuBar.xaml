@@ -130,6 +130,11 @@
         <Separator />
         <MenuItem Header="Reset _Window Layout" Click="ResetLayout_Click"
                   ToolTip="Put the panes back where a new window has them and forget the remembered window sizes" />
+        <!-- the Silo's project mode (Contracts/Eng.cs, Projects/ProjectModes.cs): filled when the menu opens -->
+        <MenuItem x:Name="ViewProjectMode" Header="Project _Mode"
+                  ToolTip="How the Silo presents itself: which panels are out, and what opens in the middle" />
+        <MenuItem Header="_Dashboard" Click="Dashboard_Click"
+                  ToolTip="The Silo's home page: its project mode, notebooks and playgrounds" />
         <Separator />
         <!-- the terminal in the status bar, as the Lab windows have it (Ui/Terminal/TerminalLine.cs, MainTerminal.cs) -->
         <MenuItem Header="_Terminal" InputGestureText="Ctrl+`" Click="Terminal_Click"

@@ -66,6 +66,7 @@ public sealed class MetaverseSyncActions : IActionProvider<ISchema>
                                                           t.Report($"{type.Name} ({++done} of {taken.Types.Count})", seen);
 
                                                           var (_, created) = sync.EnsureMapping(taken.World, type, fields, typeCount == 1 ? mvName : $"{mvName}.{type.Name}");
+                                                          sync.EnsureJob(taken.World, type);
                                                           var result = sync.Run(taken.World, type, source.GetObjects(type.Name), t.Token);
                                                           seen += result.Seen;
                                                           t.SetResult(seen);

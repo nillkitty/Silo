@@ -149,6 +149,7 @@ public static class SchemaCheck
         foreach (var c in draft.Of(ConstructKind.Relation)) CheckRelation(draft, silo, c, Add);
         foreach (var c in draft.Of(ConstructKind.Unit)) CheckUnit(draft, silo, c, Add);
         foreach (var c in draft.Of(ConstructKind.UnitRelation)) CheckUnitRelation(draft, silo, c, Add);
+        CheckProtocol(draft, Add);
 
         CheckCycles(draft, silo, Add);
 
@@ -166,7 +167,76 @@ public static class SchemaCheck
             return null;
         }
 
+        // a protocol's names are its own: namespaced with dots (messages.getHistory), snake_case, whatever the protocol does
+        if (c.IsCombinator())
+            return System.Text.RegularExpressions.Regex.IsMatch(c.Name, @"^[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)*$") ? null : "A combinator's name is letters, digits and _, in parts with dots between them.";
+        if (c.Kind == ConstructKind.Protocol) return string.IsNullOrWhiteSpace(c.Name) ? "The name is required." : null;
+
         return DefinitionNames.Check("The name", c.Name);
+    }
+
+    /// <summary>
+    ///     A protocol's combinators: ids that are used twice, ids written by hand that are not what the rules hash, types that nothing
+    ///     builds, conditional parameters whose flags field is not before them, and more than one set of rules.
+    /// </summary>
+    private static void CheckProtocol(SchemaDraft draft, Action<SchemaSeverity, SchemaConstruct?, string> add)
+    {
+        var protocols = draft.Of(ConstructKind.Protocol).ToList();
+        foreach (var extra in protocols.Skip(1)) add(SchemaSeverity.Error, extra, $"A draft follows one set of protocol rules; {protocols[0].Name} is the one.");
+        if (protocols.FirstOrDefault() is { } p)
+        {
+            foreach (string key in new[] { "polynomial", "seed", "xorOut" })
+                if (p.Has(key) && ProtocolRules.Hex(p.Get(key)) is null)
+                    add(SchemaSeverity.Error, p, $"The CRC's {key} \"{p.Get(key)}\" is not a hex number.");
+            if (!p.Get("hashInput", "{name}").Contains('{')) add(SchemaSeverity.Warning, p, "The hash input names nothing of a combinator ({name}, {params} ...): every id would be the same.");
+        }
+
+        var combinators = draft.Items.Where(i => i.IsCombinator()).ToList();
+        if (combinators.Count == 0) return;
+
+        var rules   = ProtocolRules.Of(draft);
+        var types   = ProtocolHash.Types(draft);
+        var known   = new HashSet<string>(rules.Builtins, StringComparer.OrdinalIgnoreCase);
+        known.UnionWith(types.Keys);
+        known.UnionWith(draft.Of(ConstructKind.Constructor).Select(c => c.Name)); // a bare type is its constructor's name
+        known.UnionWith(draft.Of(ConstructKind.Class).Select(c => c.Name));
+        known.UnionWith(draft.Of(ConstructKind.Enum).Select(c => c.Name));
+
+        var byId = new Dictionary<uint, SchemaConstruct>();
+        foreach (var c in combinators)
+        {
+            string what = c.Kind.Title().ToLowerInvariant();
+            if (!c.Has("result")) add(SchemaSeverity.Error, c, $"The {what} has no type: say what it {(c.Kind == ConstructKind.Function ? "returns" : "builds")}.");
+
+            uint? computed = ProtocolHash.Computed(c, rules);
+            uint? id       = ProtocolHash.IdOf(c, rules);
+            if (id is null) add(SchemaSeverity.Error, c, $"The {what} has no id, and the protocol's ids are not hashed: write one.");
+            else if (byId.TryGetValue(id.Value, out var other)) add(SchemaSeverity.Error, c, $"Its id {id:x8} is {other.Kind.Title().ToLowerInvariant()} {other.Name}'s too.");
+            else byId[id.Value] = c;
+
+            if (ProtocolRules.Hex(c.Get("id")) is { } written && computed is { } hashed && written != hashed)
+                add(SchemaSeverity.Warning, c, $"Its id {written:x8} is not the {hashed:x8} the rules hash from \"{ProtocolHash.HashInput(c, rules)}\" (an id kept from an older layer is fine).");
+
+            var generics = c.List("generics").Select(g => g.Split(':')[0].Trim()).ToHashSet(StringComparer.Ordinal);
+            var fields   = new HashSet<string>(StringComparer.Ordinal);
+            var names    = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var param in c.Values)
+            {
+                if (param.Name != "_" && !names.Add(param.Name)) add(SchemaSeverity.Error, c, $"It has two parameters called {param.Name}.");
+                if (string.IsNullOrWhiteSpace(param.Value)) add(SchemaSeverity.Error, c, $"The parameter {param.Name} has no type.");
+
+                if (ProtocolHash.ConditionOf(param.Value) is { } cond && !fields.Contains(cond.Field))
+                    add(SchemaSeverity.Error, c, $"{param.Name} depends on {cond.Field}.{cond.Bit}, but {cond.Field}:# does not come before it.");
+                if (param.Value == "#") fields.Add(param.Name);
+
+                foreach (string t in ProtocolHash.TypeNames(param.Value).Where(t => !known.Contains(t) && !generics.Contains(t)))
+                    add(SchemaSeverity.Warning, c, $"Nothing builds the type {t} of {param.Name}: add a constructor with that type, or name it a built-in type of the protocol.");
+            }
+
+            if (c.Kind == ConstructKind.Function)
+                foreach (string t in ProtocolHash.TypeNames(c.Get("result")).Where(t => !known.Contains(t) && !generics.Contains(t)))
+                    add(SchemaSeverity.Warning, c, $"Nothing builds the type {t} it returns.");
+        }
     }
 
     private static void CheckEnum(SchemaDraft draft, SchemaSnapshot silo, SchemaConstruct c, Action<SchemaSeverity, SchemaConstruct?, string> add)

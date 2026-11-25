@@ -136,6 +136,8 @@ public sealed class ExplorerView : UserControl, IClipboardSurface
         iconHost.SetValue(MarginProperty,            new Thickness(0, 0, 6, 0));
         iconHost.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
         iconHost.SetValue(DockPanel.DockProperty,    Dock.Left);
+        // a badged icon's accent takes the badge's colour (inherited by the icon; see IconAccents)
+        iconHost.SetBinding(IconAccents.BrushProperty, new Binding(nameof(ExplorerNode.Realm)) { Converter = RealmAccentConverter.Instance });
 
         var icon = new FrameworkElementFactory(typeof(AppIcon));
         icon.SetBinding(AppIcon.IconProperty, new Binding(nameof(ExplorerNode.Icon)));

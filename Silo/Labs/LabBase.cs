@@ -202,6 +202,8 @@ public abstract class LabSession<TValue> : ILabSession, ILabModel, ILabReporter,
 
     public virtual UIElement? BuildTopBar() => null;
 
+    public virtual string? MainPaneTitle => null;
+
     public virtual int LayoutVersion => 1;
 
     public virtual IReadOnlyList<LabInspector> Inspectors => [];

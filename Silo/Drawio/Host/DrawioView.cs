@@ -115,6 +115,7 @@ public sealed partial class DrawioView : UserControl, IDisposable
         DiagramData.Changed       += OnLiveDataChanged;
         Silo.Theming.AppTheme.Instance.PropertyChanged += OnSiloThemeChanged;
         Loaded                    += async (_, _) => await StartAsync();
+        InitActiveTracking();
         ShowStatus("Starting the diagram editor…", true);
     }
 
@@ -329,6 +330,7 @@ public sealed partial class DrawioView : UserControl, IDisposable
         if (_disposed) return;
         _disposed = true;
 
+        Deactivate();
         _liveTimer.Stop();
         _reconfigureTimer.Stop();
         _profile.Changed    -= OnProfileChanged;
@@ -429,6 +431,7 @@ public sealed partial class DrawioView : UserControl, IDisposable
         core.NewWindowRequested  += OnNewWindowRequested;
         core.DownloadStarting    += OnDownloadStarting;
         core.ProcessFailed       += OnProcessFailed;
+        core.PermissionRequested += OnPermissionRequested;
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += OnWebResourceRequested;
 
@@ -473,6 +476,20 @@ public sealed partial class DrawioView : UserControl, IDisposable
             _log.Debug("Blocked navigation to {uri}", e.Uri);
             e.Cancel = true;
         }
+    }
+
+    /// <summary>
+    ///     The editor reading the Windows clipboard (Paste, and pasting what another draw.io copied) is allowed without asking,
+    ///     when it is the local draw.io runtime asking and the system clipboard is on; anything else gets WebView2's default.
+    /// </summary>
+    private void OnPermissionRequested(object? sender, CoreWebView2PermissionRequestedEventArgs e)
+    {
+        if (e.PermissionKind != CoreWebView2PermissionKind.ClipboardRead || !Options.SystemClipboard) return;
+        if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Host, DrawioRuntime.VirtualHost, StringComparison.OrdinalIgnoreCase)) return;
+
+        e.State   = CoreWebView2PermissionState.Allow;
+        e.Handled = true;
     }
 
     private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)

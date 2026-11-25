@@ -41,7 +41,7 @@ public sealed class TypeMapTool : ToolBase
     }
 
     /// <inheritdoc />
-    protected override bool UsesPane => true;
+    protected override bool UsesDocument => true;
 
     /// <inheritdoc />
     protected override double PaneHeight => 560;

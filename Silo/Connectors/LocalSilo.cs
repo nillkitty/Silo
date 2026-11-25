@@ -1,10 +1,11 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Windows.Threading;
 using Serilog;
 using Silo.Certificates;
 using Silo.Connectors.Virtual;
 using Silo.Design;
 using Silo.Model;
+using Silo.Notebooks;
 using Silo.Providers;
 using Silo.Providers.Data;
 using Silo.Providers.Data.Shape;
@@ -115,6 +116,25 @@ public class LocalSilo : VirtualRoot<OpenSilo>, INodeProvider<OpenSilo>, IUriCon
         var showEmpty = level.ShowEmptyContainers;
         _hadObjects = items.Any(i => i.Shape != DataShape.Scalar);
         _hadScalars = items.Any(i => i.Shape == DataShape.Scalar);
+
+        // the Silo's notebooks, playgrounds, scripts and text snippets (Notebooks/): always there, they are where work starts
+        if (Data is { } silo)
+        {
+            foreach (var kind in SiloDocumentKind.All)
+            {
+                string segment = kind.Location;
+                int    count   = SiloDocuments.List(silo, kind).Count;
+                yield return Folder($"{kind.Plural} ({count})", Under(segment), kind.IconKey,
+                                    () => SiloDocuments.List(silo, kind)
+                                                       .OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase)
+                                                       .Select(e =>
+                                                       {
+                                                           var item = new SiloDocumentItem(silo, e, Under(segment, e.Name));
+                                                           return new SiloNode(item, e.Name, item.Uri, item.Icon, null);
+                                                       }),
+                                    expanded: count is > 0 and <= 12, model: new SiloDocumentsFolder(silo, kind, Under(segment)));
+            }
+        }
 
         // what the person saved is open from the start: it should not take a hunt to find
         _saved = Folder("Saved Objects", Under("saved-objects"), "DataStructure", MakeObjectShapeFolders, expanded: true);

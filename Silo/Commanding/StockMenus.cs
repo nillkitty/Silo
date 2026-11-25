@@ -30,6 +30,8 @@ public static class StockMenus
     static StockMenus()
     {
         MenuCommands.Add(MenuGroups.ToolsMgmt, ToolsManagement);
+        // Silo, New: every kind of thing a Silo can hold (the Explorer's folders offer the same menu, narrowed to what goes in them)
+        MenuCommands.Add(MenuGroups.CreationList, () => NewItems.Menu(Active, NewLocations.Silo) is { } menu ? [menu] : []);
         MenuCommands.AddEntries(MenuGroups.DocMru, RecentSilosEntries);
         MenuCommands.AddEntries(MenuGroups.DiagramList, DiagramEntries);
         MenuCommands.AddEntries(MenuGroups.LabsList, LabEntries);
@@ -39,11 +41,6 @@ public static class StockMenus
 
     /// <summary>The commands that never change.</summary>
     public static IReadOnlyList<ProvidedCommand> Commands { get; } = Build();
-
-    private static ProvidedCommand Late(string id, string header, Func<System.Windows.Input.ICommand?> resolve, object? parameter, string? tip, string group)
-    {
-        return new ProvidedCommand(id, header, new LateBoundCommand(resolve), parameter, null, tip, null, CommandPlacement.Menu, MenuGroup: group);
-    }
 
     private static List<ProvidedCommand> Build()
     {
@@ -61,25 +58,9 @@ public static class StockMenus
         list.Add(ProvidedCommand.From("text.open", "Open Te_xt File...", TextEditors.OpenFileDialog, null, null,
                                       "Open a file in the text editor (JSON, XML and YAML are coloured, checked and can be formatted)", null, CommandPlacement.Menu, MenuGroups.DocMgmt));
 
-        // ---- Silo: Add Data and Add Address Space (the parameter picks which)
-        ProvidedCommand Table(string key, string header, string tip) => Late("silo.adddata." + key, header, () => Active?.Commands.NewTable, key, tip, MenuGroups.AddDataCmds);
-        var tabular = ProvidedCommand.Submenu("silo.adddata.tabular", "_Tabular",
-                                              [
-                                                  Table("rich", "_Rich Text", "A table whose every column is rich text (bold, italic, code, links)"),
-                                                  Table("plain", "_Plain Text", "A table whose every column is literal text"),
-                                                  Table("typed", "T_yped Columns", "Starts with a text, a number and a date column; change each column's type as needed"),
-                                                  Table("clipboard", "From _Clipboard...", "A table made of the table or text on the clipboard (Excel, a web page, CSV...)")
-                                              ]);
-        list.Add(ProvidedCommand.Submenu("silo.adddata", "Add _Data", [tabular]) with { MenuGroup = MenuGroups.AddDataCmds });
-
-        ProvidedCommand Space(string key, string header, string? tip) => Late("silo.addspace." + key, header, () => Active?.Commands.AddAddressSpace, key, tip, MenuGroups.AddDataCmds);
-        list.Add(ProvidedCommand.Submenu("silo.addspace", "Add _Address Space",
-                                         [
-                                             Space("4", "_IPv4", "0.0.0.0/0 and everything below it: registries, reserved blocks, reverse DNS, WHOIS"),
-                                             Space("6", "IPv_6", "::/0 and everything below it: registries, reserved blocks, reverse DNS, WHOIS"),
-                                             Space("both", "IPv4 and IPv6 _Both", null),
-                                             Space("dns", "_Domain Names", "The root zone, top-level domains and the names you go to, with their records (A, MX, NS, TXT, DNSSEC...)")
-                                         ]) with { MenuGroup = MenuGroups.AddDataCmds });
+        // ---- File: notebooks from files (new ones are made from the Silo menu's New: Commanding/StockNewItems.cs)
+        list.Add(ProvidedCommand.From("notebook.open", "Open Note_book File...", Notebooks.NotebookDocuments.OpenFileDialog, null, null,
+                                      "Open a Jupyter notebook (.ipynb) and run its cells here", null, CommandPlacement.Menu, MenuGroups.DocMgmt));
 
         // ---- Silo: certificates and keypairs (Certificates/CertificateActions.cs)
         ProvidedCommand Cert(string id, string header, Action run, string icon, string tip) =>
@@ -94,13 +75,9 @@ public static class StockMenus
         list.Add(ProvidedCommand.Submenu("silo.installkey", "Install _Keypair",
                                          [
                                              Cert("silo.installkey.pfx", "From _PFX File...", () => CertificateActions.InstallFromPfx(), "TbOpen", "A certificate and its private key from a PKCS #12 file"),
-                                             Cert("silo.installkey.pem", "From PE_M (or PEM+Key) File...", () => CertificateActions.InstallFromPem(), "Document", "A PEM certificate with its private key in the same file or in a key file"),
-                                             Cert("silo.installkey.generate", "_Generate New...", () => CertificateActions.GenerateNew(), "Plus", "A new private key with a self-signed certificate, or a self-signed root certificate authority")
+                                             Cert("silo.installkey.pem", "From PE_M (or PEM+Key) File...", () => CertificateActions.InstallFromPem(), "Document", "A PEM certificate with its private key in the same file or in a key file")
                                          ], null, CertificateInfo.KeypairIcon, "Keep a certificate with its private key (sealed) in the Silo") with { MenuGroup = MenuGroups.AddDataCmds });
 
-        // ---- Diagram
-        list.Add(ProvidedCommand.From("diagram.new", "_New Diagram...", () => DiagramActions.New(Active), "TbNew", () => Active is not null, "Make an empty diagram in the Silo and open it",
-                                      null, CommandPlacement.Menu, MenuGroups.NewDiagramCmds));
         return list;
     }
 
@@ -127,12 +104,8 @@ public static class StockMenus
 
     private static IEnumerable<Control> ToolItems(MenuContext ctx, bool diagrams)
     {
-        string? group = null;
         foreach (var tool in ToolbarCatalog.AllTools().Where(t => t.IsVisible && IsDiagramTool(t) == diagrams))
         {
-            if (group is not null && !string.Equals(group, tool.GroupName, StringComparison.Ordinal)) yield return new Separator();
-            group = tool.GroupName;
-
             var t = tool;
             var item = new MenuItem
                        {

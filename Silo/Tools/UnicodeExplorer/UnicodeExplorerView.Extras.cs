@@ -45,7 +45,7 @@ public sealed partial class UnicodeExplorerView
 
     // ---- Palette -------------------------------------------------------------------------------------------------
 
-    private IEnumerable<Control> PaletteItems()
+    internal IEnumerable<Control> PaletteItems()
     {
         var service = PaletteService.Current;
         service.Start();
@@ -182,7 +182,7 @@ public sealed partial class UnicodeExplorerView
         return Inspected is { } shown ? [shown.Value] : [];
     }
 
-    private IEnumerable<Control> DeveloperItems()
+    internal IEnumerable<Control> DeveloperItems()
     {
         bool any = DevTargets().Count > 0;
         string what = _sel.Count > 1 ? "selected characters" : "the character shown";

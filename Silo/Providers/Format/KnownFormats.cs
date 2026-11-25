@@ -143,10 +143,6 @@ public sealed class SvgFormat() : DialectFileFormat<XmlFormat>("SVG Image", "svg
 [Singleton(typeof(IFileFormat))]
 public sealed class PdfFormat() : KnownFileFormat("PDF Document", "pdf", "application/pdf"), IWebDocumentFormat;
 
-/// <summary>A web page saved with its files in one MIME file.</summary>
-[Singleton(typeof(IFileFormat))]
-public sealed class MhtmlFormat() : KnownFileFormat("MHTML Web Archive", "mhtml,mht", "multipart/related");
-
 /// <summary>JavaScript.</summary>
 [Singleton(typeof(IFileFormat))]
 public sealed class JavaScriptFormat() : KnownFileFormat("JavaScript File", "js,mjs", "application/javascript");

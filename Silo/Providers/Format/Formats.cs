@@ -1,5 +1,7 @@
 using System.IO;
+using Silo.Platform;
 using Silo.Providers.Archive;
+using Silo.Providers.Format.Mail;
 using Silo.Providers.Document;
 using Silo.Providers.Reflection;
 
@@ -26,6 +28,10 @@ namespace Silo.Providers.Format;
 ///         The archive formats (<see cref="IArchiveFormat" />) are the container formats: they hold files rather than a
 ///         document, and are listed here by their extension (<see cref="Archives" />) so that an archive a person can open
 ///         is known to the application.
+///     </para>
+///     <para>
+///         After those come the <see cref="SystemMappedFileFormat" />s: one for each extension a program on the machine is
+///         registered for that none of the application's own formats claims.
 ///     </para>
 /// </remarks>
 public static class Formats
@@ -98,7 +104,16 @@ public static class Formats
         Take(Resolve<IDocumentWriter<CharacterCollection>>());
         Take(BuiltIn());
         Take(Added);
+
+        // last, the extensions only another program on the machine knows (all of one type, so not listed by type)
+        var claimed = list.SelectMany(f => f.Extensions()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        list.AddRange(SystemMappedFileFormat.All().Where(f => !claimed.Contains(f.FileExtension)));
         return list;
+    }
+
+    static Formats()
+    {
+        SystemFileTypes.Changed += (_, _) => Refresh(); // a scan of the registry found programs registered differently
     }
 
     private static IEnumerable<T>? Resolve<T>() where T : class
@@ -181,6 +196,44 @@ public static class Formats
         yield return new Script.PowerShell();
         yield return new Script.Python();
         yield return new Script.Cmd();
+        yield return new Tables.DuckDbSql();
+
+        // tables (DuckDB)
+        yield return new Tables.ParquetFormat();
+        yield return new Tables.JsonLinesFormat();
+        yield return new Tables.AvroFormat();
+        yield return new Tables.ArrowFormat();
+        yield return new Tables.ExcelWorkbookFormat();
+        yield return new Tables.DuckDbDatabaseFormat();
+        yield return new Tables.SqliteDatabaseFormat();
+        yield return new Tables.GeoPackageFormat();
+        yield return new Tables.ShapefileFormat();
+        yield return new Tables.DbaseFormat();
+        yield return new Tables.FlatGeobufFormat();
+        yield return new Tables.OpenDocumentSpreadsheetFormat();
+        yield return new Tables.KmlFormat();
+        yield return new Tables.GpxFormat();
+        yield return new Tables.GmlFormat();
+        yield return new Tables.FlatOpenDocumentSpreadsheetFormat();
+
+        // mail (MimeKit)
+        yield return new EmlFormat();
+        yield return new EmlxFormat();
+        yield return new MboxFormat();
+        yield return new TnefFormat();
+        yield return new Pkcs7Format();
+
+        // disks and file system images (DiscUtils)
+        yield return new Disks.VhdxFormat();
+        yield return new Disks.VhdFormat();
+        yield return new Disks.VdiFormat();
+        yield return new Disks.VmdkFormat();
+        yield return new Disks.RawDiskImageFormat();
+        yield return new Disks.DmgFormat();
+        yield return new Disks.WimFormat();
+        yield return new Disks.SquashFsFormat();
+        yield return new Disks.RegistryHiveFormat();
+        yield return new Disks.RegFileFormat();
     }
 
     // ---- asking --------------------------------------------------------------------------------------------------

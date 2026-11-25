@@ -358,6 +358,11 @@ public sealed class DrawioOptions
     [DrawioOption(CatHost, "Allow browser accelerator keys", "F5, Ctrl+P, Ctrl+F and the like.")]
     public bool AllowBrowserKeys { get; set; }
 
+    [DrawioOption(CatHost, "Use the system clipboard",
+                  "Copy, cut and paste go through the Windows clipboard, so shapes move between this editor, other draw.io windows and other apps. " +
+                  "Off: draw.io keeps its own clipboard, private to this pane.")]
+    public bool SystemClipboard { get; set; } = true;
+
     [DrawioOption(CatHost, "Allow zoom control", "WebView2's own Ctrl+wheel zoom.")]
     public bool AllowZoomControl { get; set; }
 
@@ -464,6 +469,18 @@ public sealed class DrawioOptions
     [DrawioOption(CatPlugin, "Silo palettes", "Lets Silo add its own sections to the shape sidebar (DrawioView.PluginPalettes).")]
     public bool PluginPalettes { get; set; } = true;
 
+    [DrawioOption(CatPlugin, "Style editor",
+                  "Replaces Edit Style (Ctrl+E) with Silo's editor: formatting, validation, completion of style keys and values, and a diagram of the layout tokens' effects.")]
+    public bool PluginStyleEditor { get; set; } = true;
+
+    [DrawioOption(CatPlugin, "Style panels",
+                  "Rebuilds the Style tab as Silo's cards (slots, swatches, a preview of the selection, flags) and adds the toolbox to the Arrange tab; draw.io's own controls stay in a folded card.")]
+    public bool PluginStylePanels { get; set; } = true;
+
+    [DrawioOption(CatPlugin, "Style slot keys",
+                  "Ctrl+digit paints the selection with a style slot, Ctrl+Shift+digit stores one, Alt+Shift+digit makes one the default, Ctrl+Alt+digit clears one; the swatch tabs take Alt+F/Y/L/T/H and Alt+1..8 the quick fills. draw.io's own bindings on those keys (Ctrl+0 custom zoom, Ctrl+Shift+6 adaptive colors) are removed.")]
+    public bool PluginStyleSlotKeys { get; set; } = true;
+
     [DrawioOption(CatPlugin, "Plugin debug log", "Writes the plugin's activity to the editor's console and Silo's log.", MinLevel = DesignLevel.Developer)]
     public bool PluginDebug { get; set; }
 
@@ -565,6 +582,10 @@ public sealed class DrawioOptions
         var c = new JsonObject { ["compressXml"] = CompressXml, ["version"] = ConfigVersion };
 
         if (HostOverridesClientSettings) c["override"] = true;
+
+        // draw.io only turns the Windows clipboard on by itself when it is the top window, and here it runs in the host page's
+        // iframe; without it, copy and paste stay inside this editor (see DrawioView.OnPermissionRequested for the read permission).
+        c["enableNativeClipboard"] = SystemClipboard;
         if (!string.IsNullOrWhiteSpace(SettingsName)) c["settingsName"] = SettingsName.Trim();
 
         if (HideMenus.Count > 0) c["hideMenus"] = ToArray(HideMenus);
@@ -655,7 +676,10 @@ public sealed class DrawioOptions
                    ["contextMenu"]     = PluginContextMenu,
                    ["selectionEvents"] = PluginSelectionEvents,
                    ["clickEvents"]     = PluginClickEvents,
-                   ["palettes"]        = PluginPalettes
+                   ["palettes"]        = PluginPalettes,
+                   ["styleEditor"]     = PluginStyleEditor,
+                   ["stylePanels"]     = PluginStylePanels,
+                   ["styleSlotKeys"]   = PluginStyleSlotKeys
                };
     }
 

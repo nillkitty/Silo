@@ -67,7 +67,8 @@ public abstract class ConnectorBase<TModel, TState> : IConnector, IConnectorUi w
         if (OnGetState(tm) is { } o2) return o2;
 
         // Get a state manager if we don't have one.
-        StateManager ??= App.Require<IStateManager<TModel, TState>>();
+        // (none registered: the connection's own State)
+        StateManager ??= App.Resolve<IStateManager<TModel, TState>>() ?? new ConnectionStateManager<TModel, TState>();
 
         // Get the state from it.
         if (StateManager.GetState(tm) is { } o3)

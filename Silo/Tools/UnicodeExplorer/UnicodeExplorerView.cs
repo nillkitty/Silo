@@ -1,4 +1,3 @@
-﻿using AvalonDock.Layout;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -10,45 +9,26 @@ using Silo.Unicode;
 namespace Silo.Tools.UnicodeExplorer;
 
 /// <summary>
-///     The Unicode Explorer: search, filter and scroll through every character, see everything known about one (name, category, block, script, tags,
-///     every encoding and Alt code), collect characters in a tray, and save the tray to a file or to the Silo (constants, hotkeys).
+///     The Unicode Lab's browser: search, filter and scroll through every character. The rest of the Lab is views this makes for the Lab window's
+///     panes: the details of a character (name, category, block, script, tags, every encoding and Alt code), the collection, and the generators. What
+///     the person saves in the Silo (constants, hotkeys) is listed in the Lab's Library.
 /// </summary>
 /// <remarks>
 ///     Built in code, like the rest of the app's UI. The class is split by area: this file is the frame and the always-on-top handling,
 ///     <c>.Search</c> the search, filters and selection (the list itself is the virtualizing <c>ResultsView</c>), <c>.Inspector</c> the character details,
 ///     <c>.Tray</c> the collection and files, <c>.Silo</c> the constants and hotkeys, <c>.Colors</c> the color marks and view choices, <c>.Generate</c> the
-///     text styles.
+///     text styles, <c>.Menus</c> the menus the Lab window shows.
 /// </remarks>
 public sealed partial class UnicodeExplorerView : UserControl
 {
     private const string AlwaysOnTopKey = "unicodeexplorer:alwaysontop";
 
-    private readonly TextBlock     _status      = new() { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly DispatcherTimer _statusClear = new() { Interval = TimeSpan.FromSeconds(6) };
-
-    private readonly TabControl _bottomTabs = new() { Padding = new Thickness(4), Margin = new Thickness(0) };
-    private readonly TabItem    _collectionTab = new() { Header = "Collection" };
-    private readonly TabItem    _generateTab   = new() { Header = "Generate" };
-    private readonly TabItem    _savedTab      = new() { Header = "Library" };
-    private SavedItemsPanel     _saved = null!;
-
-    private Grid         _rootGrid = null!;   // search bar, browser and details, collection tabs, status
-    private Grid         _middle   = null!;   // browser | splitter | details
-    private UIElement    _browser  = null!;
-    private UIElement    _inspector = null!;
-    private GridSplitter _vsplit   = null!;
-    private GridSplitter _hsplit   = null!;
+    private UIElement _browser = null!;
 
     private bool _topmostWanted;
 
     public UnicodeExplorerView()
     {
-        _statusClear.Tick += (_, _) =>
-                             {
-                                 _statusClear.Stop();
-                                 _status.Text = string.Empty;
-                             };
-
         Content = BuildLayout();
 
         PreviewKeyDown += OnViewKeyDown;
@@ -59,87 +39,44 @@ public sealed partial class UnicodeExplorerView : UserControl
         IsVisibleChanged += (_, _) => ApplyAlwaysOnTop();
     }
 
+    /// <summary>The details of the character shown: a pane of the Lab.</summary>
+    internal UIElement DetailsView { get; private set; } = null!;
+
+    /// <summary>The collection: a pane of the Lab.</summary>
+    internal UIElement CollectionView { get; private set; } = null!;
+
+    /// <summary>The generators (styled text): a pane of the Lab.</summary>
+    internal UIElement GenerateView { get; private set; } = null!;
+
+    /// <summary>A short message for the window's status line.</summary>
+    internal event Action<string>? Said;
+
+    /// <summary>Asks the window to show one of its panes (<see cref="CollectionPaneKey" />, <see cref="LibraryPaneKey" />...); set by the Lab.</summary>
+    internal Action<string>? ShowPane { get; set; }
+
     // ---- frame ---------------------------------------------------------------------------------------------------
 
+    /// <summary>The browser (the search bar over the results) is the view itself; the details, collection and generators are views of their own.</summary>
     private UIElement BuildLayout()
     {
         var root = new Grid { Margin = new Thickness(6) };
-        _rootGrid = root;
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                           // search
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 120 }); // browser + inspector
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                           // splitter
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(DefaultBottomHeight), MinHeight = 110 }); // collection and saved
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                           // status
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                                       // search
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 120 }); // results
 
         var top = BuildSearchBar();
         Grid.SetRow(top, 0);
         root.Children.Add(top);
 
-        var middle = new Grid();
-        _middle = middle;
-        middle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 260 });
-        middle.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        middle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(DefaultInspectorWidth), MinWidth = 220 });
-
         _browser = BuildBrowser();
-        Grid.SetColumn(_browser, 0);
-        middle.Children.Add(_browser);
+        Grid.SetRow(_browser, 1);
+        root.Children.Add(_browser);
 
-        _vsplit = new GridSplitter { Width = 5, HorizontalAlignment = HorizontalAlignment.Stretch, ResizeBehavior = GridResizeBehavior.PreviousAndNext };
-        _vsplit.SetResourceReference(BackgroundProperty, "Theme.Border");
-        Grid.SetColumn(_vsplit, 1);
-        middle.Children.Add(_vsplit);
+        DetailsView    = Padded(BuildInspector());
+        CollectionView = Padded(BuildTray());
+        GenerateView   = Padded(BuildGenerate());
+        return root;
 
-        _inspector = BuildInspector();
-        Grid.SetColumn(_inspector, 2);
-        middle.Children.Add(_inspector);
-
-        Grid.SetRow(middle, 1);
-        root.Children.Add(middle);
-
-        _hsplit = new GridSplitter { Height = 5, HorizontalAlignment = HorizontalAlignment.Stretch, ResizeBehavior = GridResizeBehavior.PreviousAndNext };
-        _hsplit.SetResourceReference(BackgroundProperty, "Theme.Border");
-        Grid.SetRow(_hsplit, 2);
-        root.Children.Add(_hsplit);
-
-        // each tab's contents can be undocked into a pane of their own (see .Dock)
-        AddPart(new DockPart
-                {
-                    Key = CollectionPaneKey, Name = "Collection", Tab = _collectionTab, Root = (FrameworkElement)BuildTray(),
-                    Title    = () => _tray.Count == 0 ? "Collection" : $"Collection ({_tray.Count:N0})",
-                    IsShown  = s => s.ShowCollection, SetShown = (s, v) => s.ShowCollection = v
-                });
-        AddPart(new DockPart
-                {
-                    Key = GeneratePaneKey, Name = "Generate", Tab = _generateTab, Root = (FrameworkElement)BuildGenerate(),
-                    Title    = () => "Generate",
-                    IsShown  = s => s.ShowGenerators, SetShown = (s, v) => s.ShowGenerators = v
-                });
-        _saved = BuildSaved();
-        AddPart(new DockPart
-                {
-                    Key = LibraryPaneKey, Name = "Library", Tab = _savedTab, Root = _saved,
-                    Title    = () => _saved.Count == 0 ? "Library" : $"Library ({_saved.Count:N0})",
-                    IsShown  = s => s.ShowSaved, SetShown = (s, v) => s.ShowSaved = v
-                });
-        _bottomTabs.Items.Add(_collectionTab);
-        _bottomTabs.Items.Add(_generateTab);
-        _bottomTabs.Items.Add(_savedTab);
-        Grid.SetRow(_bottomTabs, 3);
-        root.Children.Add(_bottomTabs);
-
-        _status.Margin = new Thickness(2, 4, 2, 0);
-        _status.SetResourceReference(TextBlock.ForegroundProperty, "Theme.TextMuted");
-        Grid.SetRow(_status, 4);
-        root.Children.Add(_status);
-
-        // the menu bar is above everything, edge to edge
-        var menu = BuildMenuBar();
-        var frame = new DockPanel();
-        DockPanel.SetDock(menu, Dock.Top);
-        frame.Children.Add(menu);
-        frame.Children.Add(root);
-        return frame;
+        static UIElement Padded(UIElement content) => new Border { Padding = new Thickness(6), Child = content };
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -160,25 +97,17 @@ public sealed partial class UnicodeExplorerView : UserControl
 
     private bool _loadedOnce;
 
-    /// <summary>
-    ///     Lets go of the Silo once neither the explorer nor its (undocked) collection is showing. Checked after the layout settles: moving the
-    ///     collection between its tab and its pane unloads and loads it again.
-    /// </summary>
+    /// <summary>Lets go of the Silo once the browser is not showing. Checked after the layout settles (docking it again unloads and loads it).</summary>
     private void UnhookSiloWhenHidden()
     {
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
                                                           {
-                                                              if (!IsLoaded && !AnyPartLoaded) UnhookSilo();
+                                                              if (!IsLoaded) UnhookSilo();
                                                           });
     }
 
-    /// <summary>Shows a message in the status line for a few seconds.</summary>
-    private void Say(string message)
-    {
-        _status.Text = message;
-        _statusClear.Stop();
-        _statusClear.Start();
-    }
+    /// <summary>Shows a message in the window's status line.</summary>
+    private void Say(string message) => Said?.Invoke(message);
 
     private void Copy(string text, string what)
     {
@@ -191,10 +120,10 @@ public sealed partial class UnicodeExplorerView : UserControl
         return one.Length <= max ? one : one[..(max - 1)] + "\u2026";
     }
 
-    // ---- floating and always on top ------------------------------------------------------------------------------
+    // ---- the window and always on top -----------------------------------------------------------------------------
 
-    /// <summary>The window the explorer is in right now, when that is a floating one of its own (not the main window the dock area is in).</summary>
-    private Window? FloatingWindow
+    /// <summary>The window the browser is in (the Lab window, or the one it floats in); null while it is not in one.</summary>
+    private Window? OwnWindow
     {
         get
         {
@@ -203,45 +132,15 @@ public sealed partial class UnicodeExplorerView : UserControl
         }
     }
 
-    /// <summary>The explorer's pane in the main window's dock area; null when the tool is not hosted there.</summary>
-    private LayoutAnchorable? Pane => ToolBase.PaneTools().OfType<UnicodeExplorerTool>().FirstOrDefault()?.GetPane();
-
-    /// <summary>Whether the explorer is floating in a window of its own.</summary>
-    private bool IsFloating => FloatingWindow is not null || Pane?.IsFloating == true;
-
-    private void ToggleFloating()
-    {
-        if (Pane is not { } pane) return;
-
-        if (IsFloating) pane.Dock();
-        else pane.Float();
-    }
-
-    /// <summary>Tool &gt; Exit: closes the explorer (its pane or its window).</summary>
-    private void ExitExplorer()
-    {
-        var tool = ToolBase.PaneTools().OfType<UnicodeExplorerTool>().FirstOrDefault();
-        if (tool is { IsChecked: true }) tool.Toggle();
-        else if (Window.GetWindow(this) is { } w && !ReferenceEquals(w, Application.Current?.MainWindow)) w.Close();
-    }
-
-    /// <summary>View &gt; Reset Position &amp; State: the floating window at its starting size, in the middle of the main window, normal and not on top.</summary>
+    /// <summary>View &gt; Reset Position &amp; State: the window at its starting size, in the middle of the main window, normal and not on top.</summary>
     private void ResetPositionAndState()
     {
-        const double width = 900, height = 640;
+        const double width = 1320, height = 820;
         var main = Application.Current?.MainWindow;
         double left = main is null ? 100 : main.Left + Math.Max(0, (main.ActualWidth - width) / 2);
         double top  = main is null ? 100 : main.Top + Math.Max(0, (main.ActualHeight - height) / 2);
 
-        if (Pane is { } pane)
-        {
-            pane.FloatingWidth  = width;
-            pane.FloatingHeight = height;
-            pane.FloatingLeft   = left;
-            pane.FloatingTop    = top;
-        }
-
-        if (FloatingWindow is { } w)
+        if (OwnWindow is { } w)
         {
             w.WindowState = WindowState.Normal;
             w.Width       = width;
@@ -266,11 +165,10 @@ public sealed partial class UnicodeExplorerView : UserControl
         }
     }
 
-    /// <summary>The person's choice to keep the explorer above other windows. It floats in a window of its own for that; the choice is kept.</summary>
+    /// <summary>The person's choice to keep the window above other windows; the choice is kept.</summary>
     private void SetAlwaysOnTop(bool on)
     {
         _topmostWanted = on;
-        if (on && !IsFloating) ToggleFloating();
         ApplyAlwaysOnTop();
 
         try
@@ -284,13 +182,10 @@ public sealed partial class UnicodeExplorerView : UserControl
         }
     }
 
-    /// <summary>
-    ///     Makes the window the explorer floats in stay above others (or not). The choice only means something while the explorer floats; when it is
-    ///     floated again the choice is applied to the new window.
-    /// </summary>
+    /// <summary>Makes the window stay above others (or not).</summary>
     private void ApplyAlwaysOnTop()
     {
-        var floating = FloatingWindow;
-        if (floating is not null && floating.Topmost != _topmostWanted) floating.Topmost = _topmostWanted;
+        var window = OwnWindow;
+        if (window is not null && window.Topmost != _topmostWanted) window.Topmost = _topmostWanted;
     }
 }

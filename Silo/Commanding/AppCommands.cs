@@ -148,6 +148,13 @@ public record NewSiloCommand() : SiloCommand("_New Silo...", Enabler.Always)
         {
             var silo = OpenSilo.Create(full, r.Template);
             App.Status($"Created {silo.Name}");
+
+            // the mode chosen in the dialog, once the new Silo is the active one and its window settled
+            if (SiloProjectMode.Find(r.Mode) is { Key: not "default" } mode)
+                Application.Current?.Dispatcher.BeginInvoke(() =>
+                                                            {
+                                                                if (ReferenceEquals(App.Instance?.ActiveSilo, silo)) Projects.ProjectModes.Choose(mode);
+                                                            }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         }
         catch (Exception ex)
         {

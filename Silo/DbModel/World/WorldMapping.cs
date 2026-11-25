@@ -35,6 +35,12 @@ public class WorldMapping : Item, IWorldTypePart
 /// </summary>
 public class WorldSync : Item, IWorldPart
 {
+    /// <summary>Identifies the job (the table has no key; its runs refer to it by this). Empty for a job made by an older build.</summary>
+    public string Key { get; set; } = string.Empty;
+
+    /// <summary>A new key for a job.</summary>
+    public static string NewKey() => Guid.NewGuid().ToString("N")[..12];
+
     /// <summary>Specifies how instances are imported</summary>
     public ImportType ImportType { get; set; }
 
@@ -52,6 +58,28 @@ public class WorldSync : Item, IWorldPart
 
     /// <summary>Specifies the World which will be synced</summary>
     public World World { get; set; } = null!;
+
+    /// <summary>The data movements the job runs, in order (stored as JSON; empty for a job made before movements were listed).</summary>
+    public List<DataMovementKind> Movements { get; set; } = [];
+}
+
+/// <summary>A kind of data movement a sync job runs.</summary>
+public enum DataMovementKind
+{
+    /// <summary>Imports what changed in the source into the World</summary>
+    DeltaImport,
+
+    /// <summary>Flows what changed in the World into the Metaverse</summary>
+    DeltaSync,
+
+    /// <summary>Exports the Metaverse's changes out to the source</summary>
+    Export,
+
+    /// <summary>Imports every object of the source into the World</summary>
+    FullImport,
+
+    /// <summary>Flows every object of the World into the Metaverse</summary>
+    FullSync
 }
 
 /// <summary>

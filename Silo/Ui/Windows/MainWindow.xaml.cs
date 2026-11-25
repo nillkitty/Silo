@@ -213,8 +213,18 @@ public partial class MainWindow : Window, IWindowLayout
             bool frameKept = MainWindowState.HasSaved;
             Dispatcher.BeginInvoke(new Action(() => WindowPlacements.Track(this, silo, WindowPlacements.Main, "silo:main", this, restore,
                                                                            false, !frameKept)), DispatcherPriority.Loaded);
+
+            // once the layout is back: a Silo whose mode has a home (a notebook, the dashboard) opens it, unless tabs are already open
+            if (_homesOpened.Add(silo))
+                Dispatcher.BeginInvoke(new Action(() =>
+                                                  {
+                                                      if (ReferenceEquals(App.ActiveSilo, silo) && Documents.Keys.Count == 0) Projects.ProjectModes.OpenHome();
+                                                  }), DispatcherPriority.ApplicationIdle);
         }
     }
+
+    /// <summary>The Silos whose mode's home was offered this session (once each).</summary>
+    private readonly HashSet<OpenSilo> _homesOpened = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
     ///     View -> Reset Window Layout: the panes go back to where a new window has them, and the remembered sizes of
@@ -472,7 +482,7 @@ public partial class MainWindow : Window, IWindowLayout
                 {
                     EventHandler renamed = (_, _) => UpdateSiloHeaders();
                     silo.StateChanged += renamed;
-                    _siloNavs[silo]   =  nav = new SiloNav(AppNavTree.BuildSilo(), renamed);
+                    _siloNavs[silo]   =  nav = new SiloNav(AppNavTree.BuildSilo(silo), renamed);
                 }
 
                 desired.Add(nav.Node);
@@ -766,7 +776,8 @@ public partial class MainWindow : Window, IWindowLayout
     {
         _properties.Show(node);
         NodeCommandHub.SetCurrent(node); // the Node menu, the toolbar's node buttons and the right-click menu follow the selection
-        if (node is not null) ShowNodeView(node, false);
+        // a project mode without the preview (Notebook, Playground) leaves the document in the middle alone: a double-click opens
+        if (node is not null && PreviewsSelection) ShowNodeView(node, false);
     }
 
     /// <summary>
@@ -798,6 +809,11 @@ public partial class MainWindow : Window, IWindowLayout
         string prefix = TableEditors.DocPrefix(silo);
         Documents.CloseWhere(key => key.StartsWith(prefix, StringComparison.Ordinal));
         TextEditors.CloseFor(silo);
+        Notebooks.NotebookDocuments.CloseFor(silo);
+        Notebooks.PlaygroundDocuments.CloseFor(silo);
+        Projects.DashboardView.CloseFor(silo);
+        Projects.ProjectModes.Forget(silo);
+        _homesOpened.Remove(silo);
     }
 
     /// <summary>The view of <paramref name="node" />, else of the first node under it (depth first) that has one.</summary>

@@ -137,8 +137,11 @@ public enum CertificateFolderKind
 
 /// <summary>A Certificates folder: what is kept in it, and the commands that add to it (each folder offers its own: import for certificates, install for keypairs).</summary>
 public sealed class CertificateFolderModel(OpenSilo silo, CertificateFolderKind kind, int keypairs, int certificates, bool canKeepKeys, VaultEntry? authority = null)
-    : INodeDetails, ICommandProvider, IRealmed
+    : INodeDetails, ICommandProvider, IRealmed, INewItemContainer
 {
+    /// <summary>New, Keypair generates one; certificates are imported, not made.</summary>
+    public string? NewLocation => kind is CertificateFolderKind.All or CertificateFolderKind.Keypairs ? NewLocations.Keypairs : null;
+
     public IconRef? Icon => IconRef.FromKey(kind switch
                                             {
                                                 CertificateFolderKind.Keypairs => CertificateInfo.KeypairIcon,
@@ -207,7 +210,6 @@ public sealed class CertificateFolderModel(OpenSilo silo, CertificateFolderKind 
         {
             yield return Cmd("certs.pfx", "Install keypair from _PFX file...", () => CertificateActions.InstallFromPfx(silo), "TbOpen", group: "Install Keypair");
             yield return Cmd("certs.pem", "Install keypair from PE_M file...", () => CertificateActions.InstallFromPem(silo), "Document", group: "Install Keypair");
-            yield return Cmd("certs.generate", "_Generate new keypair...", () => CertificateActions.GenerateNew(silo), "Plus", group: "Install Keypair");
         }
 
         if (kind == CertificateFolderKind.Issued && authority is not null)

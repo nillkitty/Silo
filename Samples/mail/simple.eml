@@ -1,0 +1,13 @@
+From: ada@example.com
+Date: Sat, 14 Mar 2026 09:26:53 -0500
+Subject: A plain message
+Message-Id: <dc5d126c@silo.example>
+To: alan@example.com
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hello Alan,
+
+The engine is ready for a test run on Thursday.
+
+Ada

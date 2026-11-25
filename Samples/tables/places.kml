@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>Places</name>
+    <Folder>
+      <name>Landmarks</name>
+      <Placemark><name>Space Needle</name><description>Seattle</description><Point><coordinates>-122.3493,47.6205,0</coordinates></Point></Placemark>
+      <Placemark><name>Eiffel Tower</name><description>Paris</description><Point><coordinates>2.2945,48.8584,0</coordinates></Point></Placemark>
+    </Folder>
+    <Folder>
+      <name>Routes</name>
+      <Placemark><name>Ferry</name><LineString><coordinates>-122.3405,47.6026,0 -122.5107,47.6233,0</coordinates></LineString></Placemark>
+    </Folder>
+  </Document>
+</kml>

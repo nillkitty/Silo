@@ -67,7 +67,11 @@ public class SqlConnection(IConnector owner, Uri uri, ConnectionRequest rq) : Sq
 
     private ConnectorAuthFlags AuthFlags => (Connector as IAuthenticatable)?.AuthFlags ?? ConnectorAuthFlags.None;
 
-    private WinAuthFlags WinFlags => (Connector as IWindowsAuthenticatable)?.WinAuthFlags ?? SqlSettings.DefaultWinAuth;
+    // the request's own say, then the URI's (winauth=), then the connector's
+    private WinAuthFlags WinFlags => Metadata.OfType<IWindowsAuthenticatable>().FirstOrDefault()?.WinAuthFlags
+                                     ?? SqlSettings.WinAuthFromUri(Uri)
+                                     ?? (Connector as IWindowsAuthenticatable)?.WinAuthFlags
+                                     ?? SqlSettings.DefaultWinAuth;
 
     public bool?      ConnectionState => State?.IsConnected;
     public IConnector Connector       { get; } = owner.Required();

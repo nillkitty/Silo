@@ -1,4 +1,4 @@
-﻿using Silo.DbModel.Meta;
+using Silo.DbModel.Meta;
 using Silo.Providers.Data;
 using Silo.Providers.Definitions;
 
@@ -48,6 +48,18 @@ public sealed partial class SchemaLabSession
 
     private static readonly LabPartType TValue = new("value", "Value", "Token", "One value of an enum", null,
                                                      [new LabTemplate("value", "Value", "{{name}}|{{value}}", [new("name", "Name", "NewValue"), new("value", "Its value (blank: the next one)", "")], "A value of the enum")], "enum");
+
+    private static readonly LabPartType TProtocol = new("protocol", "Protocol rules", "Settings", "How the protocol's combinators are written and how their ids are hashed", null,
+                                                        [new LabTemplate("protocol", "Protocol rules", "{{name}}|{{style}}", [new("name", "Name", "Protocol"), new("style", "Dialect", ProtocolRules.TlStyle, [ProtocolRules.TlStyle, ProtocolRules.StorageStyle])], "The rules, from a dialect's preset")]);
+
+    private static readonly LabPartType TConstructor = new("constructor", "Constructor", "Cube", "A constructor of a protocol type: its id, parameters and type", null,
+                                                           [new LabTemplate("constructor", "Constructor", "{{name}}|{{result}}|{{params}}", [new("name", "Name", "user"), new("result", "Type it builds", "User"), new("params", "Parameters (name:type, with spaces)", "id:long name:string")], "A combinator under ---types---")]);
+
+    private static readonly LabPartType TFunction = new("function", "Function", "Function", "A function of a protocol: its id, parameters and what it returns", null,
+                                                        [new LabTemplate("function", "Function", "{{name}}|{{result}}|{{params}}", [new("name", "Name", "users.getUser"), new("result", "Returns", "User"), new("params", "Parameters (name:type, with spaces)", "id:long")], "A combinator under ---functions---")]);
+
+    private static readonly LabPartType TParam = new("param", "Parameter", "Property", "One parameter of a constructor or function", null,
+                                                     [new LabTemplate("param", "Parameter", "{{name}}|{{type}}", [new("name", "Name", "flags"), new("type", "Type", "#")], "A parameter (flags.0?Type for a conditional one)")]);
 
     private bool _followingModel;
 
@@ -124,7 +136,7 @@ public sealed partial class SchemaLabSession
 
     // ---- parts: the constructs, with members and values below ------------------------------------------
 
-    protected override IEnumerable<LabPartType> DefinePartTypes() => [TClass, TAttribute, TEnum, TSyntax, TRelation, TUnit, TUnitRel, TMember, TValue];
+    protected override IEnumerable<LabPartType> DefinePartTypes() => [TClass, TAttribute, TEnum, TSyntax, TRelation, TUnit, TUnitRel, TMember, TValue, TProtocol, TConstructor, TFunction, TParam];
 
     private static LabPartType TypeOf(ConstructKind kind)
     {
@@ -136,6 +148,9 @@ public sealed partial class SchemaLabSession
                    ConstructKind.Syntax       => TSyntax,
                    ConstructKind.Relation     => TRelation,
                    ConstructKind.Unit         => TUnit,
+                   ConstructKind.Protocol     => TProtocol,
+                   ConstructKind.Constructor  => TConstructor,
+                   ConstructKind.Function     => TFunction,
                    _                          => TUnitRel
                };
     }
@@ -150,6 +165,18 @@ public sealed partial class SchemaLabSession
         foreach (var r in _draft.Of(ConstructKind.Relation)) yield return ConstructPart(r, r.Get("relation", "Inheritance"));
         foreach (var u in _draft.Of(ConstructKind.Unit)) yield return ConstructPart(u, u.Get("type", "Unit"));
         foreach (var u in _draft.Of(ConstructKind.UnitRelation)) yield return ConstructPart(u, u.Get("unit"));
+        foreach (var p in _draft.Of(ConstructKind.Protocol)) yield return ConstructPart(p, p.Get("style", ProtocolRules.TlStyle));
+
+        var rules = ProtocolRules.Of(_draft);
+        foreach (var k in _draft.Items.Where(i => i.IsCombinator())) yield return CombinatorPart(k, rules);
+    }
+
+    private static LabPart CombinatorPart(SchemaConstruct c, ProtocolRules rules)
+    {
+        string id = ProtocolHash.IdOf(c, rules) is { } i ? "#" + i.ToString("x8") + " " : string.Empty;
+        var part = new LabPart(TypeOf(c.Kind), c.Ref, c.Name, c, id + (c.Kind == ConstructKind.Function ? "returns " : "= ") + c.Get("result", "?"));
+        foreach (var p in c.Values) part.Add(new LabPart(TParam, $"{c.Ref}/p:{p.Name}", p.Name, p, p.Value));
+        return part;
     }
 
     private static LabPart ConstructPart(SchemaConstruct c, string? detail) => new(TypeOf(c.Kind), c.Ref, c.Name, c, detail);
@@ -281,6 +308,36 @@ public sealed partial class SchemaLabSession
             {
                 var r = Made(ConstructKind.UnitRelation);
                 r.Set("unit", Word(1));
+                Touched(true);
+                break;
+            }
+            case "protocol":
+            {
+                ApplyPreset(Word(1).Length > 0 ? Word(1) : ProtocolRules.TlStyle);
+                if (_draft.Of(ConstructKind.Protocol).FirstOrDefault() is { } rules && rules.Name != name && _draft.Find(ConstructKind.Protocol, name) is null) RenameSelected(name);
+                break;
+            }
+            case "constructor":
+            case "function":
+            {
+                var k = Made(type.Id == "function" ? ConstructKind.Function : ConstructKind.Constructor);
+                if (Word(1).Length > 0) k.Set("result", Word(1));
+                foreach (string token in TlText.Tokens(Word(2)))
+                {
+                    int colon = token.IndexOf(':');
+                    k.Values.Add(colon > 0 ? new SchemaValue { Name = token[..colon], Value = token[(colon + 1)..] } : new SchemaValue { Name = token, Value = "int" });
+                }
+
+                Touched(true);
+                break;
+            }
+            case "param":
+            {
+                var owner = parent?.Tag as SchemaConstruct ?? (parent?.Parent?.Tag as SchemaConstruct) ?? Selected;
+                if (owner is null || !owner.IsCombinator()) throw new InvalidOperationException("Choose the constructor or function that is to have it.");
+
+                owner.Values.Add(new SchemaValue { Name = name, Value = Word(1).Length > 0 ? Word(1) : "int" });
+                Select(owner.Ref);
                 Touched(true);
                 break;
             }

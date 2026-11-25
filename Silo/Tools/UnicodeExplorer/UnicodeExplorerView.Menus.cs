@@ -8,65 +8,22 @@ using Silo.Unicode;
 namespace Silo.Tools.UnicodeExplorer;
 
 /// <summary>
-///     The explorer's menu bar. Everything except the search box, Search and Clear Filter is here: the menus read their state when they open, so they
-///     never disagree with the window, and change the <see cref="FilterState" /> or the settings, which search again.
+///     The items of the Unicode Lab's menus (the Lab window shows them; see <c>UnicodeLabMenus</c>). Everything except the search box, Search and Clear
+///     Filter is here: the items are made each time a menu opens, so they never disagree with the window, and change the <see cref="FilterState" />
+///     or the settings, which search again.
 /// </summary>
 public sealed partial class UnicodeExplorerView
 {
-    private MenuItem _paletteMenu = null!;
-    private MenuItem _developerMenu = null!;
+    /// <summary>The Palette menu is for the Author level and up (see <see cref="AppDesignLevel" />).</summary>
+    internal static bool PaletteMenuShown => AppDesignLevel.Instance.IsAtLeast(DesignLevel.Author);
 
-    // ---- the bar -------------------------------------------------------------------------------------------------
+    /// <summary>The Developer menu is for the Developer level and up.</summary>
+    internal static bool DeveloperMenuShown => AppDesignLevel.Instance.IsAtLeast(DesignLevel.Developer);
 
-    private Menu BuildMenuBar()
-    {
-        // not the main menu: Alt and F10 stay with the application's own
-        var bar = new WindowSafeMenu { IsMainMenu = false, Padding = new Thickness(2, 1, 2, 1) };
-        bar.Items.Add(TopMenu("_Tool", ToolItems));
-        bar.Items.Add(TopMenu("_Edit", EditItems));
-        bar.Items.Add(TopMenu("C_ategory", CategoryItems));
-        bar.Items.Add(TopMenu("_Blocks", BlockItems));
-        bar.Items.Add(TopMenu("_Script", ScriptItems));
-        bar.Items.Add(TopMenu("_Glyph Filter", GlyphFilterItems));
-        bar.Items.Add(TopMenu("_View", ViewItems));
-        _paletteMenu   = TopMenu("_Palette", PaletteItems);
-        _developerMenu = TopMenu("_Developer", DeveloperItems);
-        bar.Items.Add(_paletteMenu);
-        bar.Items.Add(_developerMenu);
-        bar.Items.Add(TopMenu("_Help", HelpItems));
-        UpdateDesignMenus();
-        return bar;
-    }
-
-    /// <summary>A menu of the bar; its items are made when it opens, so they show how things are then.</summary>
-    private static MenuItem TopMenu(string header, Func<IEnumerable<Control>> items)
-    {
-        var top = new MenuItem { Header = header };
-        top.Items.Add(new MenuItem { Header = "…", IsEnabled = false }); // so the menu has something to open
-        top.SubmenuOpened += (_, e) =>
-                             {
-                                 if (!ReferenceEquals(e.OriginalSource, top)) return; // a submenu opening inside it
-
-                                 top.Items.Clear();
-                                 foreach (var item in items()) top.Items.Add(item);
-                             };
-        return top;
-    }
-
-    /// <summary>The Palette menu is for the Author level and up, the Developer menu for the Developer level and up (see <see cref="AppDesignLevel" />).</summary>
-    private void UpdateDesignMenus()
-    {
-        var level = AppDesignLevel.Instance;
-        _paletteMenu.Visibility   = level.IsAtLeast(DesignLevel.Author) ? Visibility.Visible : Visibility.Collapsed;
-        _developerMenu.Visibility = level.IsAtLeast(DesignLevel.Developer) ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void OnDesignLevelChanged(object? sender, PropertyChangedEventArgs e) => Dispatcher.BeginInvoke(UpdateDesignMenus);
-
-    /// <summary>An item with a check mark when it is the current choice.</summary>
+    /// <summary>An item with a check mark when it is the current choice (checkable, so the Lab's menus know it is a choice).</summary>
     private static MenuItem Check(string header, bool on, Action click, bool enabled = true, string? tip = null, string? gesture = null)
     {
-        var m = new MenuItem { Header = header, IsChecked = on, IsEnabled = enabled, InputGestureText = gesture };
+        var m = new MenuItem { Header = header, IsCheckable = true, IsChecked = on, IsEnabled = enabled, InputGestureText = gesture };
         if (tip is not null) m.ToolTip = tip;
         m.Click += (_, _) => click();
         return m;
@@ -79,9 +36,9 @@ public sealed partial class UnicodeExplorerView
         return m;
     }
 
-    // ---- Tool ----------------------------------------------------------------------------------------------------
+    // ---- File ----------------------------------------------------------------------------------------------------
 
-    private IEnumerable<Control> ToolItems()
+    internal IEnumerable<Control> FileItems()
     {
         bool any = _tray.Count > 0;
         yield return Sub("Export Collection", ExportItems(any), any);
@@ -93,8 +50,6 @@ public sealed partial class UnicodeExplorerView
         yield return UiKit.Rule();
         yield return UiKit.Item("Page Setup…", ShowPageSetup, tip: "Paper orientation, margins and glyph size for Print and PDF");
         yield return UiKit.Item("Print…", PrintCollection, any, "Print the collection (the selected characters, or all of them)");
-        yield return UiKit.Rule();
-        yield return UiKit.Item("Exit", ExitExplorer, tip: "Close the Unicode Explorer");
     }
 
     private IEnumerable<Control> ExportItems(bool any)
@@ -113,7 +68,7 @@ public sealed partial class UnicodeExplorerView
 
     // ---- Edit ----------------------------------------------------------------------------------------------------
 
-    private IEnumerable<Control> EditItems()
+    internal IEnumerable<Control> EditItems()
     {
         bool anyResults = _results.Length > 0;
         bool anySelected = _sel.Count > 0;
@@ -200,7 +155,7 @@ public sealed partial class UnicodeExplorerView
 
     // ---- Category ------------------------------------------------------------------------------------------------
 
-    private IEnumerable<Control> CategoryItems()
+    internal IEnumerable<Control> CategoryItems()
     {
         yield return Check("Any Category", _filter.Category is null, () => SetCategory(null));
         yield return UiKit.Rule();
@@ -227,7 +182,7 @@ public sealed partial class UnicodeExplorerView
 
     // ---- Blocks --------------------------------------------------------------------------------------------------
 
-    private IEnumerable<Control> BlockItems()
+    internal IEnumerable<Control> BlockItems()
     {
         yield return UiKit.Item("Manage Blocks…", ManageBlocks, tip: "Switch whole blocks on and off. The Chinese, Japanese and Korean ideograph blocks (and Hangul syllables, Yi, Tangut, Nushu, Khitan) start switched off.");
         yield return UiKit.Rule();
@@ -270,7 +225,7 @@ public sealed partial class UnicodeExplorerView
         return _db is null || _db.Scripts.Any(s => s.Code == code) ? code : "Latn";
     }
 
-    private IEnumerable<Control> ScriptItems()
+    internal IEnumerable<Control> ScriptItems()
     {
         string fallback = DefaultScriptCode();
         yield return Check("Any Script", _filter.Script is null, () => SetScript(null));
@@ -301,7 +256,7 @@ public sealed partial class UnicodeExplorerView
 
     // ---- Glyph Filter --------------------------------------------------------------------------------------------
 
-    private IEnumerable<Control> GlyphFilterItems()
+    internal IEnumerable<Control> GlyphFilterItems()
     {
         var kinds = new List<Control>();
         foreach (var kind in Enum.GetValues<GlyphKind>())
@@ -383,12 +338,11 @@ public sealed partial class UnicodeExplorerView
 
     // ---- View ----------------------------------------------------------------------------------------------------
 
-    private IEnumerable<Control> ViewItems()
+    /// <summary>The Lab's own part of the View menu (the window adds the panes and Reset Layout after it).</summary>
+    internal IEnumerable<Control> ViewItems()
     {
-        bool floating = IsFloating;
         yield return Check("Always on Top", _topmostWanted, () => SetAlwaysOnTop(!_topmostWanted),
-                           tip: "Keep the explorer above other windows, including other applications (it floats in a window of its own for that)");
-        yield return Check("Floating", floating, ToggleFloating, enabled: Pane is not null, tip: "Float the explorer in a window of its own, or dock it back in the main window");
+                           tip: "Keep the window above other windows, including other applications");
         yield return UiKit.Rule();
         yield return Sub("Color Applies to",
                          [
@@ -412,34 +366,7 @@ public sealed partial class UnicodeExplorerView
                              Check("List", _view.ListMode, () => SetResultsView(true))
                          ]);
         yield return UiKit.Rule();
-        yield return UiKit.Item("Reset Position & State", ResetPositionAndState, floating, "Put the floating window back at its starting size, in the middle of the main window, not on top");
-        yield return UiKit.Item("Reset Inner Layout", ResetInnerLayout, tip: "Show every pane at the size it starts with");
-        yield return UiKit.Rule();
-        yield return Check("Codepoints", _settings.ShowCodepoints, () => SetPane(s => s.ShowCodepoints = !s.ShowCodepoints));
-        yield return Check("Details", _settings.ShowDetails, () => SetPane(s => s.ShowDetails = !s.ShowDetails));
-        foreach (var item in PartViewItems()) yield return item;
-    }
-
-    /// <summary>View items for the tabs under the list: show or hide each, and undock it into a pane of its own or dock it back.</summary>
-    private IEnumerable<Control> PartViewItems()
-    {
-        foreach (var part in _parts)
-        {
-            var  p        = part;
-            bool undocked = p.Pane is not null;
-            yield return Check(p.Name, p.IsShown(_settings) || undocked, () => SetPane(s => p.SetShown(s, !p.IsShown(s))), enabled: !undocked,
-                               tip: undocked ? $"The {p.Name.ToLowerInvariant()} is in a pane of its own (Dock {p.Name} in Explorer puts it back)" : null);
-        }
-
-        yield return UiKit.Rule();
-        foreach (var part in _parts)
-        {
-            var p = part;
-            yield return p.Pane is not null
-                             ? UiKit.Item($"Dock {p.Name} in Explorer", () => DockBack(p.Key), tip: $"Put the {p.Name.ToLowerInvariant()} back in its tab")
-                             : UiKit.Item($"Undock {p.Name}", () => Undock(p.Key), CanUndock(p.Key),
-                                          $"Move the {p.Name.ToLowerInvariant()} into a pane of its own beside the explorer; drag it anywhere, close it to put it back");
-        }
+        yield return UiKit.Item("Reset Position & State", ResetPositionAndState, OwnWindow is not null, "Put the window back at its starting size, in the middle of the main window, not on top");
     }
 
     private void SetResultsView(bool list)
@@ -450,7 +377,7 @@ public sealed partial class UnicodeExplorerView
 
     // ---- Help ----------------------------------------------------------------------------------------------------
 
-    private IEnumerable<Control> HelpItems()
+    internal IEnumerable<Control> HelpItems()
     {
         yield return UiKit.Item("How to Search…", ShowSearchHelp);
     }

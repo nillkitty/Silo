@@ -31,6 +31,9 @@ public class ConnectionDiagramTool : ToolBase
         GroupName   = "Diagrams";
     }
 
+    /// <summary>Opens as a document tab, like the other diagrams.</summary>
+    protected override bool UsesDocument => true;
+
     protected override UIElement OnBuildContent()
     {
         _view = new DrawioView(DrawioProfiles.ModelReadOnly)

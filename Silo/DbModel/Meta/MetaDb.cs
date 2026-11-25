@@ -218,3 +218,63 @@ public class ConnectorPending
     public string         LastFailure { get; set; } = string.Empty;
     public DateTime?      LastFailed  { get; set; }
 }
+
+/// <summary>
+///     One data movement: a run of an import (a source into its World) or of a sync (a World into the Metaverse) for one World type,
+///     with what it did. Written when the run starts and again when it ends.
+/// </summary>
+public class SyncRun
+{
+    public long          Id        { get; set; }
+    public MovementKind  Kind      { get; set; }
+
+    /// <summary>Every object was looked at (false: only the changed ones)</summary>
+    public bool          Full      { get; set; }
+
+    /// <summary>The key of the World</summary>
+    public string        World     { get; set; } = string.Empty;
+
+    /// <summary>The display name of the source the World stands for</summary>
+    public string        Source    { get; set; } = string.Empty;
+
+    public string        WorldType { get; set; } = string.Empty;
+    public string        MvType    { get; set; } = string.Empty;
+
+    /// <summary>The key of the sync job that ran it (<see cref="Worlds.WorldSync.Key" />); empty for a run made by hand</summary>
+    public string        Job       { get; set; } = string.Empty;
+    public DateTime      Started   { get; set; } = DateTime.UtcNow;
+    public DateTime?     Ended     { get; set; }
+    public SyncRunStatus Status    { get; set; }
+    public int           Seen      { get; set; }
+    public int           Added     { get; set; }
+    public int           Updated   { get; set; }
+    public int           Gone      { get; set; }
+    public int           Projected { get; set; }
+    public int           Joined    { get; set; }
+    public int           Unlinked  { get; set; }
+    public int           Faulted   { get; set; }
+    public string        Message   { get; set; } = string.Empty;
+
+    /// <summary>How many objects the run changed.</summary>
+    public int Changes => Kind == MovementKind.Import ? Added + Updated + Gone : Projected + Joined + Updated;
+}
+
+public enum MovementKind
+{
+    /// <summary>A source into its World (connector space)</summary>
+    Import,
+
+    /// <summary>A World into the Metaverse</summary>
+    Sync,
+
+    /// <summary>The Metaverse out to a source</summary>
+    Export
+}
+
+public enum SyncRunStatus
+{
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled
+}

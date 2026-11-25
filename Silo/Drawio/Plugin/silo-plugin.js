@@ -32,6 +32,8 @@
  *   StyleFormatPanel.prototype.init (wrapped)          the Properties section (replaces draw.io's Property grid)
  *   DiagramStylePanel.prototype.init (wrapped)         the default diagram style (replaces the style presets)
  *   ui.formatContainer / ui.formatWidth / ui.refresh   the drag handle that resizes the Format panel
+ *   ui.actions.get('editStyle').funct (replaced)       Edit Style (Ctrl+E): Silo's style editor
+ *   StyleFormatPanel / ArrangePanel.prototype.init     Silo's style panels (slots, swatches, selection, flags) and toolbox
  */
 (function () {
     'use strict';
@@ -1429,7 +1431,9 @@
 
                 var sstate = panel.editorUi.getSelectionState();
                 if (!sstate || !sstate.cells || sstate.cells.length === 0) return;
-                panel.container.appendChild(buildPropertiesPanel(panel, sstate));
+                var built = buildPropertiesPanel(panel, sstate);
+                built.classList.add('silo-props-root'); // the style panels leave it in place
+                panel.container.appendChild(built);
             });
         };
 
@@ -1446,6 +1450,4527 @@
                 if (!built) styleInit.apply(this, arguments);
             };
         }
+    }
+
+    // ---- the style editor (Edit Style, Ctrl+E) ---------------------------------------------------------------------
+    //
+    // Replaces draw.io's Edit Style dialog (a plain textarea) with an editor for the style string: one token per line,
+    // highlighted and checked as you type, with completion of keys and of the values a key takes (Ctrl+Space), Enter / ';'
+    // that indent and end tokens, Shift+Alt+F to format, and a live preview. The preview runs the edited style through a
+    // scratch copy of the cell (with its parent and children) in a second Graph, so the stack / tree layouts, the label
+    // layout and autosize are draw.io's own, and draws over it what the tokens did: perimeter spacing, the label box and the
+    // spacing around it, the text, title bands, stack margins and gaps, what resizeParent / resizeLast changed (dashed: the
+    // cells as they are now), relative positions. A box model (as in a browser's dev tools) gives the numbers, and a list of
+    // effects says what is not visible: tokens that do nothing here, behavior they switch, what Apply will move.
+    // draw.io internals used (VERIFY on a version change): ui.actions.get('editStyle').funct, graph.getEditableCells,
+    // graph.beginArrange / endArrange, ui.showDialog(elt, w, h, modal, closable, onClose, noScroll, transparent, minSize),
+    // new Graph(container, model, renderHint, stylesheet), graph.layoutManager.executeLayoutForCells,
+    // graph.getActualStartSize / getActualFooterSize, state.text (bounds, boundingBox, spacingTop / Right / Bottom / Left),
+    // graph.getPreferredSizeForCell, Editor.commonVertexProperties / commonEdgeProperties, mxCellRenderer.defaultShapes,
+    // mxStencilRegistry.stencils, mxStyleRegistry.values, mxMarker.markers.
+
+    var SE_LAYOUTS = ['stackLayout', 'treeLayout', 'flowLayout', 'circleLayout', 'organicLayout', 'tableLayout'];
+    var SE_FONTS = ['Helvetica', 'Arial', 'Verdana', 'Tahoma', 'Times New Roman', 'Georgia', 'Garamond', 'Courier New', 'Lucida Console', 'Comic Sans MS'];
+    var SE_STACK_KEYS = ['horizontalStack', 'resizeLast', 'resizeParentMax', 'stackSpacing', 'stackBorder', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'allowGaps', 'stackUnitSize'];
+    var SE_SPACING_KEYS = ['spacing', 'spacingTop', 'spacingRight', 'spacingBottom', 'spacingLeft'];
+    var SE_INDENT = '    ';
+
+    // type, default, what it does, (values)
+    var STYLE_DOCS = {
+        spacing: ['num', '2', 'Space between the shape\'s edge and its label box, on every side; spacingTop / Right / Bottom / Left add to it. Whole numbers only.'],
+        spacingTop: ['num', '0', 'Extra space above the label, added to spacing.'],
+        spacingRight: ['num', '0', 'Extra space right of the label, added to spacing.'],
+        spacingBottom: ['num', '0', 'Extra space below the label, added to spacing.'],
+        spacingLeft: ['num', '0', 'Extra space left of the label, added to spacing.'],
+        perimeterSpacing: ['num', '0', 'Gap between the outline and the ends of the connectors attached to it.'],
+        sourcePerimeterSpacing: ['num', '0', 'Connectors: extra gap between the start and the source\'s outline.'],
+        targetPerimeterSpacing: ['num', '0', 'Connectors: extra gap between the end and the target\'s outline.'],
+        labelPosition: ['enum', 'center', 'Where the label box is: on the shape (center) or beside it.', ['left', 'center', 'right']],
+        verticalLabelPosition: ['enum', 'middle', 'Where the label box is: on the shape (middle), above or below it.', ['top', 'middle', 'bottom']],
+        align: ['enum', 'center', 'Horizontal alignment of the text in the label box.', ['left', 'center', 'right']],
+        verticalAlign: ['enum', 'middle', 'Vertical alignment of the text in the label box.', ['top', 'middle', 'bottom']],
+        labelWidth: ['num', '', 'A fixed width for the label box, in place of the shape\'s width.'],
+        labelPadding: ['padding', '0', 'Space between the text and its background / border (labelBackgroundColor, labelBorderColor); 1 to 4 numbers, like CSS padding. With overflow=fill, width or block it insets the text instead.'],
+        labelBackgroundColor: ['color', 'none', 'Background of the text.'],
+        labelBorderColor: ['color', 'none', 'Border around the text.'],
+        html: ['bool', '0', 'The label is HTML: needed for word wrap, overflow and formatted text.'],
+        whiteSpace: ['enum', '', 'wrap: an HTML label wraps at the label box\'s width.', ['wrap', 'nowrap']],
+        overflow: ['enum', 'visible', 'How an HTML label uses its box: visible (may spill out), hidden (clipped), fill (fills it), width (fills its width), block, scroll.', ['visible', 'hidden', 'fill', 'width', 'block', 'scroll']],
+        blockSpacing: ['bool', '0', 'With overflow=block: 1 keeps the spacing (it is ignored otherwise).'],
+        noLabel: ['bool', '0', 'Hides the label.'],
+        textDirection: ['enum', '', 'Direction of the text.', ['auto', 'ltr', 'rtl', 'vertical-lr', 'vertical-rl']],
+        fontSize: ['num', '', 'Font size.'],
+        fontFamily: ['font', '', 'Font.'],
+        fontColor: ['color', '', 'Text color.'],
+        fontStyle: ['num', '0', 'Flags, added up: 1 bold, 2 italic, 4 underline, 8 strikethrough.', ['0', '1', '2', '3', '4', '5', '6', '7', '8']],
+        textOpacity: ['num', '100', 'Text opacity, 0 to 100.'],
+        autosize: ['bool', '0', 'The shape resizes to fit its label: when the label is edited, when it is inserted, and with Arrange > Autosize.'],
+        resizable: ['bool', '1', '0: it can\'t be resized.'],
+        movable: ['bool', '1', '0: it can\'t be moved.'],
+        rotatable: ['bool', '1', '0: it can\'t be rotated.'],
+        deletable: ['bool', '1', '0: it can\'t be deleted.'],
+        editable: ['bool', '1', '0: its label can\'t be edited.'],
+        cloneable: ['bool', '1', '0: it can\'t be duplicated.'],
+        connectable: ['bool', '1', '0: connectors can\'t attach to it.'],
+        locked: ['bool', '0', '1: it can\'t be selected by clicking, moved, resized or deleted.'],
+        pointerEvents: ['bool', '1', '0: clicks on its empty fill go through to what is behind it.'],
+        part: ['bool', '0', '1: clicking it selects its parent; it moves only with the parent.'],
+        resizeWidth: ['bool', '', 'When the parent is resized: 1 resizes this cell\'s width even when its geometry is relative, 0 never.'],
+        resizeHeight: ['bool', '', 'When the parent is resized: 1 resizes this cell\'s height even when its geometry is relative, 0 never.'],
+        rotation: ['num', '0', 'Rotation in degrees.'],
+        direction: ['enum', 'east', 'Which way the shape points.', ['east', 'south', 'west', 'north']],
+        flipH: ['bool', '0', 'Mirrors the shape horizontally.'],
+        flipV: ['bool', '0', 'Mirrors the shape vertically.'],
+        container: ['bool', '0', 'Shapes dropped on it become its children and move with it (swimlanes are containers unless container=0).'],
+        dropTarget: ['bool', '', '0: shapes dropped on it are not added to it.'],
+        collapsible: ['bool', '1', 'Containers: shows the +/- icon that folds it.'],
+        recursiveResize: ['bool', '1', 'Resizing the container scales its children too; 0 leaves them as they are.'],
+        childLayout: ['enum', '', 'Lays the children out automatically whenever they change.', SE_LAYOUTS],
+        resizeParent: ['bool', '1', 'Layouts: the container resizes to fit its children.'],
+        resizeParentMax: ['bool', '1', 'stackLayout with resizeParent: the container only grows to fit, never shrinks.'],
+        resizeLast: ['bool', '0', 'stackLayout: the last child stretches to fill the rest of the container. Only when resizeParent=0.'],
+        horizontalStack: ['bool', '1', 'stackLayout: 1 lines the children up left to right, 0 top to bottom.'],
+        stackSpacing: ['num', '0', 'stackLayout: gap between the children.'],
+        stackBorder: ['num', '0', 'stackLayout: space between the container\'s edge and the children, on every side.'],
+        marginTop: ['num', '0', 'stackLayout: extra space between the container\'s top (below the title) and the children.'],
+        marginRight: ['num', '0', 'stackLayout: extra space between the container\'s right edge and the children.'],
+        marginBottom: ['num', '0', 'stackLayout: extra space between the container\'s bottom and the children.'],
+        marginLeft: ['num', '0', 'stackLayout: extra space between the container\'s left edge and the children.'],
+        allowGaps: ['bool', '0', 'stackLayout: keeps the gaps you leave between children, snapped to stackUnitSize.'],
+        stackUnitSize: ['num', '20', 'stackLayout with allowGaps: the step the gaps snap to.'],
+        horizontalTree: ['bool', '1', 'treeLayout: 1 grows the tree to the right, 0 downwards.'],
+        treeLevelDistance: ['num', '30', 'treeLayout: distance between the levels.'],
+        parentPadding: ['num', '20', 'treeLayout / flowLayout: space between the container and its children.'],
+        flowOrientation: ['enum', 'east', 'flowLayout: the direction the flow runs.', ['east', 'west', 'north', 'south']],
+        startSize: ['num', '40', 'Swimlanes and tables: size of the title band (the children go below it). Connectors: size of the start arrow.'],
+        endSize: ['num', '6', 'Connectors: size of the end arrow.'],
+        footerSize: ['num', '0', 'Size of a footer band, opposite the title of a swimlane or at the bottom of a rectangle.'],
+        horizontal: ['bool', '1', 'Swimlanes: 0 puts the title band on the left, the title turned.'],
+        swimlaneLine: ['bool', '1', 'Swimlanes: the line between the title band and the body.'],
+        shape: ['shape', '', 'The shape drawn for the cell.'],
+        perimeter: ['perimeter', '', 'The outline connectors attach to.'],
+        rounded: ['bool', '0', 'Rounded corners.'],
+        arcSize: ['num', '', 'Corner rounding: a percentage of the size, or pixels with absoluteArcSize=1.'],
+        absoluteArcSize: ['bool', '0', 'arcSize is in pixels.'],
+        fillColor: ['color', '', 'Fill.'],
+        gradientColor: ['color', 'none', 'Second color of a gradient fill.'],
+        gradientDirection: ['enum', 'south', 'Direction of the gradient.', ['south', 'north', 'east', 'west', 'radial']],
+        strokeColor: ['color', '', 'Line color.'],
+        strokeWidth: ['num', '1', 'Line width.'],
+        dashed: ['bool', '0', 'Dashed line.'],
+        dashPattern: ['string', '', 'Dash and gap lengths, e.g. 8 4.'],
+        opacity: ['num', '100', 'Opacity, 0 to 100.'],
+        fillOpacity: ['num', '100', 'Fill opacity, 0 to 100.'],
+        strokeOpacity: ['num', '100', 'Line opacity, 0 to 100.'],
+        shadow: ['bool', '0', 'Drop shadow.'],
+        glass: ['bool', '0', 'Glass effect.'],
+        sketch: ['bool', '0', 'Hand-drawn look.'],
+        swimlaneFillColor: ['color', 'none', 'Swimlanes: fill of the body.'],
+        image: ['string', '', 'Image URL or data URI.'],
+        imageWidth: ['num', '', 'Image width.'],
+        imageHeight: ['num', '', 'Image height.'],
+        imageAlign: ['enum', 'center', 'Horizontal alignment of the image.', ['left', 'center', 'right']],
+        imageVerticalAlign: ['enum', 'middle', 'Vertical alignment of the image.', ['top', 'middle', 'bottom']],
+        imageAspect: ['bool', '1', 'Keeps the image\'s aspect ratio.'],
+        points: ['json', '', 'Connection points: [[x, y], ...] as fractions of the width and height.'],
+        edgeStyle: ['edgeStyle', '', 'How the connector is routed.'],
+        elbow: ['enum', 'horizontal', 'elbowEdgeStyle: which way the elbow runs.', ['horizontal', 'vertical']],
+        curved: ['bool', '0', 'Curved connector.'],
+        jettySize: ['num', 'auto', 'orthogonalEdgeStyle: length of the straight piece at each end.', ['auto']],
+        startArrow: ['arrow', 'none', 'Marker at the start.'],
+        endArrow: ['arrow', 'classic', 'Marker at the end.'],
+        startFill: ['bool', '1', 'Fills the start marker.'],
+        endFill: ['bool', '1', 'Fills the end marker.'],
+        entryX: ['num', '', 'Where the connector ends on the target: a fraction of its width.'],
+        entryY: ['num', '', 'Where the connector ends on the target: a fraction of its height.'],
+        exitX: ['num', '', 'Where the connector starts on the source: a fraction of its width.'],
+        exitY: ['num', '', 'Where the connector starts on the source: a fraction of its height.'],
+        entryPerimeter: ['bool', '1', '0: the entry point is not moved onto the target\'s outline.'],
+        exitPerimeter: ['bool', '1', '0: the exit point is not moved onto the source\'s outline.'],
+        jumpStyle: ['enum', 'none', 'How crossing connectors are drawn.', ['none', 'arc', 'gap', 'sharp', 'line']],
+        jumpSize: ['num', '6', 'Size of the line jumps.']
+    };
+
+    function propType(p) {
+        switch (p.type) {
+            case 'bool': return 'bool';
+            case 'int': case 'float': return 'num';
+            case 'color': return 'color';
+            case 'enum': return 'enum';
+        }
+        return null;
+    }
+
+    function registryNames(registry) {
+        var names = [];
+        if (registry) for (var n in registry) if (Object.prototype.hasOwnProperty.call(registry, n)) names.push(n);
+        return names;
+    }
+
+    /** What the editor knows about style keys: { keys: { key: { type, def, doc, values, label, rank } }, named, colors }. */
+    function styleCatalog(graph, cells) {
+        var keys = {}, colors = {}, named = {};
+
+        function add(key, info, rank) {
+            if (!key || !/^[A-Za-z_][\w.\-]*$/.test(key)) return;
+            var k = keys[key];
+            if (!k) k = keys[key] = { key: key, type: null, def: undefined, doc: '', values: null, label: '', rank: rank };
+            if (!k.type && info.type) k.type = info.type;
+            if (k.def === undefined && info.def !== undefined && info.def !== null && info.def !== '' && typeof info.def !== 'object' && typeof info.def !== 'function')
+                k.def = String(info.def);
+            if (!k.doc && info.doc) k.doc = info.doc;
+            if (!k.values && info.values && info.values.length) k.values = info.values;
+            if (!k.label && info.label) k.label = info.label;
+            k.rank = Math.min(k.rank, rank);
+        }
+
+        function fromProperties(list) {
+            (list || []).forEach(function (p) {
+                if (!p || !p.name || p.type === 'separator') return;
+                add(p.name, {
+                    type: propType(p), def: p.defVal, label: p.dispName,
+                    values: p.type === 'enum' && p.enumList ? p.enumList.map(function (e) { return String(e.val); }) : null
+                }, 1);
+            });
+        }
+
+        for (var d in STYLE_DOCS) add(d, { type: STYLE_DOCS[d][0], def: STYLE_DOCS[d][1], doc: STYLE_DOCS[d][2], values: STYLE_DOCS[d][3] }, 0);
+        fromProperties(window.Editor && window.Editor.commonVertexProperties);
+        fromProperties(window.Editor && window.Editor.commonEdgeProperties);
+        cells.forEach(function (cell) {
+            var style = graph.getCellStyle(cell) || {};
+            var shape = style.shape && window.mxCellRenderer && window.mxCellRenderer.defaultShapes[style.shape];
+            if (shape && shape.prototype && shape.prototype.customProperties) fromProperties(shape.prototype.customProperties);
+        });
+        for (var c in window.mxConstants)
+            if (/^STYLE_/.test(c) && typeof window.mxConstants[c] === 'string') add(window.mxConstants[c], {}, 2);
+
+        // keys and colors this diagram already uses
+        var model = graph.getModel();
+        for (var id in model.cells) {
+            var own = parseStyle(model.cells[id].style).own;
+            for (var k in own) {
+                add(k, {}, 3);
+                if (/Color$/.test(k) && /^#[0-9a-f]{3,8}$/i.test(own[k])) {
+                    var color = own[k].toLowerCase();
+                    colors[color] = (colors[color] || 0) + 1;
+                }
+            }
+        }
+
+        var styles = graph.getStylesheet().styles || {};
+        for (var n in styles) if (n !== 'defaultVertex' && n !== 'defaultEdge') named[n] = styles[n];
+
+        return {
+            keys: keys,
+            named: named,
+            colors: Object.keys(colors).sort(function (a, b) { return colors[b] - colors[a]; }).slice(0, 24),
+            lists: {}
+        };
+    }
+
+    /** The values a key takes, for completion (empty: anything). */
+    function valuesFor(info, catalog) {
+        if (!info) return [];
+        var lists = catalog.lists;
+        switch (info.type) {
+            case 'bool': return ['0', '1'];
+            case 'color': return ['none', 'default'].concat(catalog.colors);
+            case 'font': return SE_FONTS;
+            case 'shape':
+                return lists.shape || (lists.shape = registryNames(window.mxCellRenderer && window.mxCellRenderer.defaultShapes)
+                    .concat(registryNames(window.mxStencilRegistry && window.mxStencilRegistry.stencils)).sort());
+            case 'perimeter':
+                return lists.perimeter || (lists.perimeter = registryNames(window.mxStyleRegistry && window.mxStyleRegistry.values)
+                    .filter(function (n) { return /Perimeter$/.test(n); }).sort());
+            case 'edgeStyle':
+                return lists.edgeStyle || (lists.edgeStyle = ['none'].concat(registryNames(window.mxStyleRegistry && window.mxStyleRegistry.values)
+                    .filter(function (n) { return /EdgeStyle$/.test(n); }).sort()));
+            case 'arrow':
+                return lists.arrow || (lists.arrow = ['none'].concat(registryNames(window.mxMarker && window.mxMarker.markers).sort()));
+        }
+        return info.values || [];
+    }
+
+    function isNumber(v) { return /^-?(\d+\.?\d*|\.\d+)$/.test(v); }
+
+    function isColor(v) {
+        if (/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) || /^(none|default|inherit)$/.test(v)) return true;
+        try { return !!(window.CSS && window.CSS.supports && window.CSS.supports('color', v)); } catch (e) { return false; }
+    }
+
+    /** What is wrong with a value for a key: null, or { level, text }. */
+    function checkValue(info, value, catalog) {
+        var key = info.key;
+        if (value === '') return { level: 'warning', text: 'Empty value: ' + key + ' is set to an empty string. Remove the token to use the default.' };
+        var list = valuesFor(info, catalog);
+        switch (info.type) {
+            case 'bool':
+                return value === '0' || value === '1' ? null : { level: 'warning', text: key + ' takes 0 or 1.' };
+            case 'num':
+                if (list.indexOf(value) >= 0) return null;
+                if (!isNumber(value)) return { level: 'warning', text: key + ' takes a number' + (list.length ? ' or ' + list.join(', ') : '') + '.' };
+                if (SE_SPACING_KEYS.indexOf(key) >= 0 && value.indexOf('.') >= 0)
+                    return { level: 'info', text: 'Only the whole number is used: draw.io reads ' + key + ' as ' + parseInt(value, 10) + '.' };
+                return null;
+            case 'padding':
+                return /^-?[\d.]+(\s+-?[\d.]+){0,3}$/.test(value) ? null : { level: 'warning', text: key + ' takes 1 to 4 numbers (top right bottom left).' };
+            case 'color':
+                return isColor(value) ? null : { level: 'warning', text: '\'' + value + '\' is not a color (#rrggbb, a color name, none or default).' };
+            case 'enum':
+                return list.indexOf(value) >= 0 ? null : { level: 'warning', text: '\'' + value + '\' is not a value of ' + key + ': ' + list.join(', ') + '.' };
+            case 'shape':
+                return list.indexOf(value) >= 0 || /^mxgraph\./.test(value) || /^stencil\(/.test(value) ? null
+                    : { level: 'info', text: 'No shape \'' + value + '\' is loaded (a shape library may add it); draw.io draws a rectangle otherwise.' };
+            case 'perimeter': case 'edgeStyle': case 'arrow':
+                return list.indexOf(value) >= 0 ? null : { level: 'warning', text: '\'' + value + '\' is not a known ' + key + ' value.' };
+            case 'json':
+                try { JSON.parse(value); return null; } catch (e) { return { level: 'error', text: 'Not valid JSON: ' + e.message }; }
+        }
+        return null;
+    }
+
+    function editDistance(a, b) {
+        var prev = [], cur, i, j;
+        for (j = 0; j <= b.length; j++) prev[j] = j;
+        for (i = 1; i <= a.length; i++) {
+            cur = [i];
+            for (j = 1; j <= b.length; j++)
+                cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1));
+            prev = cur;
+        }
+        return prev[b.length];
+    }
+
+    /** The known key closest to a mistyped one (null: none close). */
+    function suggestKey(key, catalog) {
+        var lower = key.toLowerCase(), best = null, bestScore = Math.max(1, Math.min(3, Math.floor(key.length / 4)));
+        for (var k in catalog.keys) {
+            if (k.toLowerCase() === lower) return k;
+            if (catalog.keys[k].rank > 2) continue;
+            var score = editDistance(lower, k.toLowerCase());
+            if (score <= bestScore) { best = k; bestScore = score; }
+        }
+        return best;
+    }
+
+    /** A value as draw.io should get it: JSON without its formatting whitespace, other values on one line. */
+    function normalizeValue(raw) {
+        var v = raw.replace(/^\s+|\s+$/g, '');
+        if (!/^[\[{]/.test(v)) return v.replace(/\s*\n\s*/g, '');
+        var out = '', quoted = false;
+        for (var i = 0; i < v.length; i++) {
+            var c = v.charAt(i);
+            if (c === '"' && v.charAt(i - 1) !== '\\') quoted = !quoted;
+            if (!quoted && /\s/.test(c)) continue;
+            out += c;
+        }
+        return out;
+    }
+
+    /** The tokens of the editor's text, with their positions. Like draw.io, ';' always ends a token. */
+    function parseStyleText(text) {
+        var tokens = [], i = 0, n = text.length;
+        for (;;) {
+            var semi = text.indexOf(';', i);
+            var end = semi < 0 ? n : semi;
+            var s = i, e = end;
+            while (s < e && /\s/.test(text.charAt(s))) s++;
+            while (e > s && /\s/.test(text.charAt(e - 1))) e--;
+            if (e > s) {
+                var raw = text.substring(s, e);
+                var eq = raw.indexOf('=');
+                var t = { start: s, end: e, semi: semi };
+                if (eq < 0) {
+                    t.named = true;
+                    t.key = raw;
+                    t.keyStart = s;
+                    t.keyEnd = e;
+                } else {
+                    var ke = s + eq;
+                    while (ke > s && /\s/.test(text.charAt(ke - 1))) ke--;
+                    var vs = s + eq + 1;
+                    while (vs < e && /\s/.test(text.charAt(vs))) vs++;
+                    t.key = text.substring(s, ke);
+                    t.keyStart = s;
+                    t.keyEnd = ke;
+                    t.eq = s + eq;
+                    t.valueStart = vs;
+                    t.valueEnd = e;
+                    t.rawValue = text.substring(vs, e);
+                    t.value = normalizeValue(t.rawValue);
+                }
+                tokens.push(t);
+            }
+            if (semi < 0) break;
+            i = semi + 1;
+        }
+        return tokens;
+    }
+
+    function serializeTokens(tokens) {
+        var parts = tokens.map(function (t) { return t.named ? t.key : t.key + '=' + t.value; });
+        return parts.length ? parts.join(';') + ';' : '';
+    }
+
+    /** The edited tokens as { key: value } (the last one wins), and the named styles. */
+    function tokensToStyle(tokens) {
+        var own = {}, named = [];
+        tokens.forEach(function (t) {
+            if (t.named) named.push(t.key);
+            else own[t.key] = t.value;
+        });
+        return { own: own, named: named };
+    }
+
+    /** A style string laid out one token per line; long JSON values get one element per line. */
+    function formatStyleText(text) {
+        return parseStyleText(text).map(function (t) {
+            if (t.named) return t.key + ';';
+            var v = t.value;
+            if (/^[\[{]/.test(v) && v.length > 48) {
+                try {
+                    var json = JSON.parse(v);
+                    if (Array.isArray(json))
+                        v = '[\n' + json.map(function (x) { return SE_INDENT + JSON.stringify(x); }).join(',\n') + '\n]';
+                    else if (json && typeof json === 'object')
+                        v = '{\n' + Object.keys(json).map(function (k) { return SE_INDENT + JSON.stringify(k) + ':' + JSON.stringify(json[k]); }).join(',\n') + '\n}';
+                } catch (e) { /* left as it is: the checks report it */ }
+            }
+            return t.key + '=' + v + ';';
+        }).join('\n');
+    }
+
+    function lineOf(text, pos) {
+        var line = 1;
+        for (var i = 0; i < pos; i++) if (text.charCodeAt(i) === 10) line++;
+        return line;
+    }
+
+    /** Problems: [{ start, end, level: error | warning | info, text, fix?: { start, end, text, label } }]. */
+    function checkStyleText(text, tokens, catalog) {
+        var problems = [], last = {};
+
+        function report(start, end, level, message, fix) {
+            problems.push({ start: start, end: Math.max(end, start + 1), level: level, text: message, fix: fix || null });
+        }
+
+        tokens.forEach(function (t) {
+            if (t.named) {
+                if (/\s/.test(t.key)) {
+                    var gap = t.start + t.key.search(/\s/);
+                    report(t.start, t.end, 'error', 'Missing \';\': "' + t.key.replace(/\s+/g, ' ') + '" is two tokens.',
+                        { start: gap, end: gap, text: ';', label: 'Insert ;' });
+                } else if (catalog.keys[t.key] && !catalog.named[t.key]) {
+                    report(t.start, t.end, 'warning', t.key + ' is a style key: it needs a value (' + t.key + '=...).',
+                        { start: t.end, end: t.end, text: '=', label: 'Add =' });
+                } else if (!catalog.named[t.key]) {
+                    report(t.start, t.end, 'warning', 'There is no named style \'' + t.key + '\' in this diagram\'s stylesheet: it does nothing.');
+                }
+                return;
+            }
+
+            if (!t.key) {
+                report(t.start, t.eq + 1, 'error', 'A value without a key.');
+                return;
+            }
+
+            // a line without its ';': the next token ran into the value
+            var newline = t.rawValue.search(/\n/);
+            if (newline >= 0 && !/^[\[{]/.test(t.rawValue)) {
+                var at = t.valueStart + newline;
+                while (at > t.valueStart && /[ \t]/.test(text.charAt(at - 1))) at--;
+                report(t.valueStart, t.valueEnd, 'error', 'Missing \';\' at the end of the line: the next line is part of this value.',
+                    { start: at, end: at, text: ';', label: 'Insert ;' });
+                return;
+            }
+
+            if (!/^[A-Za-z_][\w.\-:]*$/.test(t.key)) {
+                report(t.keyStart, t.keyEnd, 'error', '\'' + t.key + '\' is not a valid key.');
+                return;
+            }
+
+            if (last[t.key]) {
+                var earlier = last[t.key];
+                report(earlier.keyStart, earlier.keyEnd, 'warning', t.key + ' is set again on line ' + lineOf(text, t.start) + ': this one is ignored.');
+            }
+            last[t.key] = t;
+
+            if (/^[\[{]/.test(t.value)) {
+                var depth = 0;
+                for (var i = 0; i < t.value.length; i++) {
+                    var c = t.value.charAt(i);
+                    if (c === '[' || c === '{') depth++;
+                    else if (c === ']' || c === '}') depth--;
+                    if (depth < 0) break;
+                }
+                if (depth !== 0) {
+                    report(t.valueStart, t.valueEnd, 'error', 'Unbalanced brackets in the value of ' + t.key + '.');
+                    return;
+                }
+            }
+
+            var info = catalog.keys[t.key];
+            if (!info) {
+                var guess = suggestKey(t.key, catalog);
+                var sameButCase = guess && guess.toLowerCase() === t.key.toLowerCase();
+                report(t.keyStart, t.keyEnd, sameButCase || guess ? 'warning' : 'info',
+                    'Unknown key \'' + t.key + '\'' + (guess ? ': did you mean ' + guess + '?' : ': draw.io keeps it, but nothing built in reads it.'),
+                    guess ? { start: t.keyStart, end: t.keyEnd, text: guess, label: 'Use ' + guess } : null);
+                return;
+            }
+
+            var bad = checkValue(info, t.value, catalog);
+            if (bad) report(t.valueStart, Math.max(t.valueEnd, t.valueStart + 1), bad.level, bad.text);
+        });
+
+        return problems;
+    }
+
+    function escapeHtml(s) {
+        return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    /** The highlighted copy of the text that sits behind the (transparent) textarea; marks the caret and the ghost completion. */
+    function highlightStyleText(text, tokens, problems, catalog, caret, ghost) {
+        var marks = [];
+
+        function mark(start, end, cls, css) { if (end > start) marks.push({ start: start, end: end, cls: cls, css: css || '' }); }
+
+        tokens.forEach(function (t) {
+            if (t.named) {
+                mark(t.keyStart, t.keyEnd, catalog.named[t.key] ? 'se-n' : 'se-n se-unknown');
+            } else {
+                var info = catalog.keys[t.key];
+                mark(t.keyStart, t.keyEnd, info ? 'se-k' : 'se-k se-unknown');
+                mark(t.eq, t.eq + 1, 'se-p');
+                var type = info && info.type;
+                var v = t.value, cls = 'se-v', css = '';
+                if (/^[\[{]/.test(v)) cls = 'se-j';
+                else if (type === 'color' && isColor(v) && !/^(none|default|inherit)$/.test(v)) { cls = 'se-c'; css = 'border-bottom-color:' + v; }
+                else if (isNumber(v)) cls = 'se-num';
+                else if (type === 'enum' || type === 'shape' || type === 'perimeter' || type === 'edgeStyle' || type === 'arrow' || /^(none|default)$/.test(v)) cls = 'se-e';
+                mark(t.valueStart, t.valueEnd, cls, css);
+            }
+            if (t.semi >= 0) mark(t.semi, t.semi + 1, 'se-p');
+        });
+
+        problems.forEach(function (p) { mark(p.start, Math.min(p.end, text.length), 'se-' + p.level); });
+
+        var cuts = { 0: true };
+        cuts[text.length] = true;
+        cuts[caret] = true;
+        marks.forEach(function (m) { cuts[m.start] = true; cuts[m.end] = true; });
+        var points = Object.keys(cuts).map(Number).filter(function (x) { return x >= 0 && x <= text.length; }).sort(function (a, b) { return a - b; });
+
+        var html = '';
+        for (var i = 0; i < points.length; i++) {
+            var at = points[i];
+            if (at === caret) html += '<span class="se-caret"></span>' + (ghost ? '<span class="se-ghost">' + escapeHtml(ghost) + '</span>' : '');
+            if (i === points.length - 1) break;
+            var next = points[i + 1];
+            var classes = [], css = '';
+            for (var m = 0; m < marks.length; m++) {
+                if (marks[m].start <= at && marks[m].end >= next) {
+                    classes.push(marks[m].cls);
+                    if (marks[m].css) css += marks[m].css + ';';
+                }
+            }
+            var chunk = escapeHtml(text.substring(at, next));
+            html += classes.length ? '<span class="' + classes.join(' ') + '"' + (css ? ' style="' + css + '"' : '') + '>' + chunk + '</span>' : chunk;
+        }
+        return html + '\n ';
+    }
+
+    /** What can be completed at the caret: { kind: key | value, from, to, prefix, key?, hasEq? } or null. */
+    function completionContext(text, caret) {
+        var s = text.lastIndexOf(';', caret - 1) + 1;
+        var e = text.indexOf(';', caret);
+        if (e < 0) e = text.length;
+        var eq = text.indexOf('=', s);
+        if (eq >= e) eq = -1;
+        var lead = s;
+        while (lead < caret && /\s/.test(text.charAt(lead))) lead++;
+
+        if (eq < 0 || caret <= eq) {
+            var prefix = text.substring(lead, caret);
+            if (/[^\w.\-]/.test(prefix)) return null;
+            var to = caret;
+            while (to < text.length && /[\w.\-]/.test(text.charAt(to))) to++;
+            return { kind: 'key', from: lead, to: to, prefix: prefix, hasEq: eq >= 0 };
+        }
+
+        var key = text.substring(lead, eq).replace(/\s+$/, '');
+        var from = eq + 1;
+        while (from < caret && /[ \t]/.test(text.charAt(from))) from++;
+        var valuePrefix = text.substring(from, caret);
+        if (/\n/.test(valuePrefix) || /^[\[{]/.test(valuePrefix)) return null;
+        var end = caret;
+        while (end < e && text.charAt(end) !== '\n') end++;
+        while (end > caret && /\s/.test(text.charAt(end - 1))) end--;
+        return { kind: 'value', key: key, from: from, to: end, prefix: valuePrefix };
+    }
+
+    /** The completion items for a context: [{ text, insert, detail, kind, set }]. */
+    function completionItems(ctx, catalog, tokens, explicit) {
+        var prefix = ctx.prefix.toLowerCase();
+        var items = [];
+
+        function score(name) {
+            var lower = name.toLowerCase();
+            if (!prefix) return 1;
+            if (lower.indexOf(prefix) === 0) return 0;
+            // camel-case humps: "sT" finds spacingTop
+            var humps = name.replace(/[a-z0-9]+/g, '').toLowerCase();
+            if (humps.indexOf(prefix) === 0 || (name.charAt(0) + humps).toLowerCase().indexOf(prefix) === 0) return 1;
+            return lower.indexOf(prefix) > 0 ? 2 : -1;
+        }
+
+        if (ctx.kind === 'key') {
+            var used = {};
+            tokens.forEach(function (t) { used[t.key] = true; });
+            for (var key in catalog.keys) {
+                var info = catalog.keys[key];
+                var sc = score(key);
+                if (sc < 0) continue;
+                items.push({
+                    text: key, kind: 'key', score: sc, rank: info.rank, set: !!used[key],
+                    detail: (info.type || '') + (info.def !== undefined && info.def !== '' ? ' = ' + info.def : '')
+                });
+            }
+            for (var name in catalog.named) {
+                var s2 = score(name);
+                if (s2 < 0) continue;
+                items.push({ text: name, kind: 'named', score: s2, rank: 1, set: !!used[name], detail: 'named style' });
+            }
+            if (!explicit && !prefix) return [];
+        } else {
+            var known = catalog.keys[ctx.key];
+            valuesFor(known, catalog).forEach(function (v, index) {
+                var s3 = score(v);
+                if (s3 >= 0) items.push({ text: v, kind: 'value', score: s3, rank: index, detail: known.def === v ? 'default' : '' });
+            });
+        }
+
+        items.sort(function (a, b) {
+            return a.score - b.score || (a.set ? 1 : 0) - (b.set ? 1 : 0) || a.rank - b.rank ||
+                (ctx.kind === 'value' ? 0 : a.text.length - b.text.length) || (a.text < b.text ? -1 : a.text > b.text ? 1 : 0);
+        });
+        if (items.length === 1 && items[0].text === ctx.prefix && !explicit) return [];
+        return items.slice(0, 80);
+    }
+
+    var SE_CSS =
+        '.se-root{display:flex;flex-direction:column;width:100%;height:100%;box-sizing:border-box;font:12px Helvetica,Arial,sans-serif;min-height:0;}' +
+        '.se-root *{box-sizing:border-box;}' +
+        '.se-head{display:flex;align-items:center;gap:8px;margin:0 0 8px;}' +
+        '.se-title{font-weight:bold;font-size:14px;display:flex;align-items:center;gap:6px;}' +
+        '.se-sub{opacity:.65;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
+        '.se-body{display:flex;gap:10px;flex:1 1 auto;min-height:0;}' +
+        '.se-left{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;gap:6px;}' +
+        '.se-right{display:flex;flex-direction:column;flex:0 0 380px;min-height:0;gap:6px;}' +
+        '.se-code{position:relative;flex:1 1 auto;min-height:120px;border:1px solid rgba(128,128,128,.45);border-radius:4px;overflow:hidden;background:rgba(128,128,128,.06);}' +
+        '.se-code pre,.se-code textarea{position:absolute;left:0;top:0;width:100%;height:100%;margin:0;border:0;padding:8px 10px;' +
+            'font:12px/18px Consolas,"Cascadia Mono","Courier New",monospace;tab-size:4;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;overflow-y:scroll;overflow-x:hidden;}' +
+        '.se-code pre{pointer-events:none;color:inherit;}' +
+        '.se-code textarea{background:transparent;color:transparent;resize:none;outline:none;}' +
+        '.se-code textarea::selection{background:rgba(66,133,244,.35);color:transparent;}' +
+        '.se-k{color:var(--se-key);}.se-n{color:var(--se-named);font-style:italic;}.se-p{color:var(--se-punct);}' +
+        '.se-num{color:var(--se-num);}.se-e{color:var(--se-enum);}.se-j{color:var(--se-json);}.se-v{color:inherit;}' +
+        '.se-c{border-bottom:3px solid transparent;box-shadow:0 1px 0 rgba(128,128,128,.7);}' +
+        '.se-unknown{text-decoration:underline dotted;text-underline-offset:3px;}' +
+        '.se-error{text-decoration:underline wavy #e53935;text-underline-offset:3px;text-decoration-skip-ink:none;}' +
+        '.se-warning{text-decoration:underline wavy #f4a100;text-underline-offset:3px;text-decoration-skip-ink:none;}' +
+        '.se-info{text-decoration:underline dotted #3d8bfd;text-underline-offset:3px;}' +
+        '.se-caret{display:inline;}.se-ghost{opacity:.4;}' +
+        '.se-tokeninfo{min-height:36px;max-height:64px;overflow:auto;padding:4px 8px;border-radius:4px;background:rgba(128,128,128,.1);line-height:1.4;}' +
+        '.se-tokeninfo code{font-family:Consolas,monospace;font-weight:bold;}' +
+        '.se-problems{max-height:96px;overflow:auto;}' +
+        '.se-problem{display:flex;align-items:center;gap:6px;padding:2px 4px;border-radius:3px;cursor:pointer;}' +
+        '.se-problem:hover{background:rgba(122,79,214,.14);}' +
+        '.se-dot{flex:0 0 auto;width:14px;height:14px;border-radius:7px;color:#fff;font:bold 10px/14px Arial;text-align:center;}' +
+        '.se-dot.error{background:#e53935;}.se-dot.warning{background:#f4a100;}.se-dot.info{background:#3d8bfd;}.se-dot.noop{background:#9e9e9e;}' +
+        '.se-dot.behavior{background:#7a4fd6;}.se-dot.change{background:#00897b;}' +
+        '.se-fix{margin-left:auto;font-size:11px;line-height:16px;height:18px;padding:0 6px;cursor:pointer;border:1px solid rgba(128,128,128,.5);border-radius:3px;background:transparent;color:inherit;}' +
+        '.se-fix:hover{background:rgba(122,79,214,.16);}' +
+        '.se-preview{position:relative;flex:1 1 auto;min-height:160px;border:1px solid rgba(128,128,128,.45);border-radius:4px;overflow:hidden;}' +
+        '.se-legend{position:absolute;left:4px;bottom:3px;font-size:10px;opacity:.75;pointer-events:none;display:flex;gap:8px;flex-wrap:wrap;}' +
+        '.se-legend i{display:inline-block;width:12px;height:0;border-top:2px dashed;vertical-align:middle;margin-right:3px;}' +
+        '.se-effects{max-height:170px;overflow:auto;border-top:1px solid rgba(128,128,128,.3);padding-top:4px;}' +
+        '.se-effect{display:flex;gap:6px;align-items:flex-start;padding:2px 2px;line-height:1.35;}' +
+        '.se-effect .se-dot{margin-top:1px;}' +
+        '.se-effect.se-changed{background:rgba(0,137,123,.14);border-radius:3px;}' +
+        '.se-chip{font-family:Consolas,monospace;font-size:10px;padding:0 3px;border-radius:3px;background:rgba(128,128,128,.18);cursor:pointer;}' +
+        '.se-foot{display:flex;align-items:center;gap:8px;margin-top:8px;}' +
+        '.se-status{flex:1 1 auto;opacity:.8;}' +
+        '.se-popup{position:fixed;z-index:2147483000;min-width:220px;max-width:420px;max-height:230px;overflow:auto;border-radius:6px;padding:3px 0;' +
+            'box-shadow:0 6px 22px rgba(0,0,0,.28);border:1px solid rgba(128,128,128,.45);font:12px Consolas,"Cascadia Mono",monospace;}' +
+        '.se-item{display:flex;gap:8px;align-items:center;padding:2px 8px;cursor:pointer;white-space:nowrap;}' +
+        '.se-item.se-sel{background:rgba(66,133,244,.3);}' +
+        '.se-item b{font-weight:bold;}.se-item .se-d{margin-left:auto;opacity:.6;font-size:11px;padding-left:12px;}' +
+        '.se-item .se-kind{width:14px;text-align:center;opacity:.75;}' +
+        '.se-item.se-set{opacity:.6;}' +
+        '.se-bm{font:10px Consolas,monospace;text-align:center;user-select:none;}' +
+        '.se-bm .se-band{display:grid;grid-template-columns:auto 1fr auto;grid-template-rows:auto 1fr auto;border:1px dashed rgba(128,128,128,.7);padding:0 2px;position:relative;line-height:11px;}' +
+        '.se-bm .se-cap{position:absolute;left:3px;top:1px;font-size:9px;opacity:.8;}' +
+        '.se-bm .se-t{grid-column:2;grid-row:1;}.se-bm .se-l{grid-column:1;grid-row:2;align-self:center;padding:0 3px;}' +
+        '.se-bm .se-r{grid-column:3;grid-row:2;align-self:center;padding:0 3px;}.se-bm .se-b{grid-column:2;grid-row:3;}' +
+        '.se-bm .se-in{grid-column:2;grid-row:2;}' +
+        '.se-bm .se-val{cursor:pointer;padding:0 2px;border-radius:2px;min-height:12px;}.se-bm .se-val:hover{outline:1px solid #7a4fd6;}' +
+        '.se-bm .se-zero{opacity:.45;}' +
+        '.se-bm .se-content{padding:2px;border:1px solid rgba(61,139,253,.8);background:rgba(61,139,253,.25);}' +
+        '@keyframes se-pulse{0%{opacity:1;filter:drop-shadow(0 0 0 #ff2d95);}30%{opacity:1;filter:drop-shadow(0 0 4px #ff2d95);}100%{filter:none;}}' +
+        '.se-pulse{animation:se-pulse 1.4s ease-out 1;}' +
+        '@keyframes se-flash{0%{background:rgba(255,45,149,.45);}100%{background:transparent;}}' +
+        '.se-flash{animation:se-flash 1.4s ease-out 1;}';
+
+    function installStyleEditorCss() {
+        if (document.getElementById('silo-style-editor-css')) return;
+        var tag = document.createElement('style');
+        tag.id = 'silo-style-editor-css';
+        tag.textContent = SE_CSS;
+        document.head.appendChild(tag);
+    }
+
+    // ---- the preview -------------------------------------------------------------------------------------------------
+
+    var SVG_NS = 'http://www.w3.org/2000/svg';
+    var SE_COLORS = {
+        before: '#8a8a8a', perimeter: '#f08c00', spacing: '#43a047', label: '#00897b', text: '#3d8bfd', title: '#8e24aa',
+        margin: '#f08c00', border: '#c9a400', gap: '#d81b60', autosize: '#7a4fd6', relative: '#00897b', example: '#9e9e9e'
+    };
+
+    function num(style, key, def) {
+        var v = parseFloat(style[key]);
+        return isNaN(v) ? def : v;
+    }
+
+    function flag(style, key, def) {
+        var v = style[key];
+        return v === undefined || v === null ? def : String(v) === '1';
+    }
+
+    /**
+     * The preview of one cell's edited style: a scratch Graph with a copy of the cell (and its parent and children) under an
+     * SVG that marks what the layout tokens did. update(tokens) redraws it and returns { notes, box }.
+     */
+    function createStylePreview(ui, cell, area) {
+        var graph = ui.editor.graph;
+        var model = graph.getModel();
+        var view = graph.view;
+        var parent = model.getParent(cell);
+        var parentIsVertex = model.isVertex(parent);
+        var isEdge = model.isEdge(cell);
+
+        var host = document.createElement('div');
+        host.style.cssText = 'position:absolute;left:0;top:0;right:0;bottom:0;overflow:hidden;';
+        var bg = graph.container ? getComputedStyle(graph.container).backgroundColor : '';
+        if (bg && !/rgba\(.*,\s*0\)$/.test(bg) && bg !== 'transparent') host.style.background = bg;
+        area.appendChild(host);
+
+        var scratch = new window.Graph(host, null, null, graph.getStylesheet());
+        scratch.setEnabled(false);
+        scratch.gridEnabled = graph.gridEnabled;
+        scratch.gridSize = graph.gridSize;
+        scratch.foldingEnabled = graph.foldingEnabled;
+        if (typeof scratch.setTooltips === 'function') scratch.setTooltips(false);
+
+        var overlay = document.createElementNS(SVG_NS, 'svg');
+        overlay.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible;';
+        area.appendChild(overlay);
+
+        var legend = document.createElement('div');
+        legend.className = 'se-legend';
+        area.appendChild(legend);
+
+        /** Where a cell of the real diagram is now, in absolute (unscaled) coordinates. */
+        function absBounds(c) {
+            var st = view.getState(c);
+            if (st) {
+                var s = view.scale, t = view.translate;
+                return new window.mxRectangle(st.x / s - t.x, st.y / s - t.y, st.width / s, st.height / s);
+            }
+            var g = model.getGeometry(c);
+            return g ? new window.mxRectangle(g.x, g.y, g.width, g.height) : null;
+        }
+
+        function originOf(c) {
+            var st = c ? view.getState(c) : null;
+            return st && st.origin ? st.origin : new window.mxPoint(0, 0);
+        }
+
+        /** Copies the cell into the scratch graph with the given style and runs the layouts; the copies, paired with their originals. */
+        function build(style, examples) {
+            var sm = scratch.getModel();
+            var pairs = [], target = null, root = null;
+
+            sm.beginUpdate();
+            try {
+                sm.clear();
+                var layer = scratch.getDefaultParent();
+
+                if (isEdge) {
+                    var ends = [model.getTerminal(cell, true), model.getTerminal(cell, false)];
+                    var copies = ends.map(function (end) {
+                        if (!end) return null;
+                        var copy = model.cloneCell(end, false);
+                        var b = absBounds(end);
+                        copy.setGeometry(new window.mxGeometry(b.x, b.y, b.width, b.height));
+                        sm.add(layer, copy);
+                        pairs.push({ orig: end, copy: copy });
+                        return copy;
+                    });
+                    target = model.cloneCell(cell, false);
+                    target.setStyle(style);
+                    var g = target.geometry ? target.geometry.clone() : new window.mxGeometry();
+                    var o = originOf(parent);
+                    if (g.sourcePoint) g.sourcePoint = new window.mxPoint(g.sourcePoint.x + o.x, g.sourcePoint.y + o.y);
+                    if (g.targetPoint) g.targetPoint = new window.mxPoint(g.targetPoint.x + o.x, g.targetPoint.y + o.y);
+                    if (g.points) g.points = g.points.map(function (p) { return new window.mxPoint(p.x + o.x, p.y + o.y); });
+                    target.setGeometry(g);
+                    sm.add(layer, target);
+                    if (copies[0]) sm.setTerminal(target, copies[0], true);
+                    if (copies[1]) sm.setTerminal(target, copies[1], false);
+                    pairs.push({ orig: cell, copy: target });
+                } else {
+                    var top = parentIsVertex ? parent : cell;
+                    root = model.cloneCell(top, true);
+                    (function walk(orig, copy) {
+                        pairs.push({ orig: orig, copy: copy });
+                        if (orig === cell) target = copy;
+                        for (var i = 0; i < model.getChildCount(orig) && i < copy.getChildCount(); i++)
+                            walk(model.getChildAt(orig, i), copy.getChildAt(i));
+                    })(top, root);
+
+                    var b = absBounds(top);
+                    var rg = root.geometry ? root.geometry.clone() : new window.mxGeometry();
+                    rg.relative = false;
+                    rg.x = b.x;
+                    rg.y = b.y;
+                    if (!root.geometry || root.geometry.relative) { rg.width = b.width; rg.height = b.height; }
+                    root.setGeometry(rg);
+                    target.setStyle(style);
+
+                    // a layout with nothing to lay out gets example children, so what it does shows
+                    if (examples) {
+                        for (var n = 0; n < 3; n++) {
+                            var ex = new window.mxCell(String(n + 1), new window.mxGeometry(0, 0, 50 + n * 12, 22 + n * 4), 'rounded=0;whiteSpace=wrap;html=1;dashed=1;');
+                            ex.setVertex(true);
+                            ex.siloExample = true;
+                            target.insert(ex);
+                        }
+                    }
+                    sm.add(layer, root);
+                }
+            } finally {
+                sm.endUpdate();
+            }
+
+            // the layouts as draw.io runs them when the style is applied (bottom-up, then top-down)
+            if (root && scratch.layoutManager) {
+                var all = [];
+                (function collect(c) {
+                    all.push(c);
+                    for (var i = 0; i < sm.getChildCount(c); i++) collect(sm.getChildAt(c, i));
+                })(root);
+                sm.beginUpdate();
+                try {
+                    if (typeof scratch.layoutManager.executeLayoutForCells === 'function') scratch.layoutManager.executeLayoutForCells(all);
+                    else all.forEach(function (c) { scratch.layoutManager.executeLayout(c, false); });
+                } finally {
+                    sm.endUpdate();
+                }
+            }
+
+            return { pairs: pairs, target: target, root: root };
+        }
+
+        // ---- drawing helpers (screen coordinates)
+
+        var changedKeys = {};
+
+        function el(name, attrs, keys, title) {
+            var e = document.createElementNS(SVG_NS, name);
+            for (var a in attrs) e.setAttribute(a, attrs[a]);
+            if (keys && keys.length) {
+                e.setAttribute('data-keys', keys.join(' '));
+                if (keys.some(function (k) { return changedKeys[k] || (k === '*' && changedKeys['*']); })) e.setAttribute('class', 'se-pulse');
+            }
+            if (title) {
+                var t = document.createElementNS(SVG_NS, 'title');
+                t.textContent = title;
+                e.appendChild(t);
+            }
+            overlay.appendChild(e);
+            return e;
+        }
+
+        function box(x, y, w, h, color, opts, keys, title) {
+            opts = opts || {};
+            return el('rect', {
+                x: x, y: y, width: Math.max(0, w), height: Math.max(0, h), fill: opts.fill || 'none', 'fill-opacity': opts.fillOpacity || 0.18,
+                stroke: opts.stroke === false ? 'none' : color, 'stroke-width': opts.width || 1.2, 'stroke-dasharray': opts.dash || '',
+                rx: opts.rx || 0
+            }, keys, title);
+        }
+
+        function label(x, y, text, color, keys, anchor) {
+            var t = el('text', {
+                x: x, y: y, fill: color, 'font-size': 10, 'font-family': 'Consolas,monospace', 'text-anchor': anchor || 'middle',
+                'dominant-baseline': 'middle', style: 'stroke:var(--se-halo);stroke-width:3px;paint-order:stroke;', 'font-weight': 'bold'
+            }, keys);
+            t.textContent = text;
+            return t;
+        }
+
+        function line(x1, y1, x2, y2, color, keys, dash, arrows) {
+            var l = el('line', { x1: x1, y1: y1, x2: x2, y2: y2, stroke: color, 'stroke-width': 1.2, 'stroke-dasharray': dash || '' }, keys);
+            if (arrows) {
+                l.setAttribute('marker-start', 'url(#se-arrow-' + color.substring(1) + ')');
+                l.setAttribute('marker-end', 'url(#se-arrow-' + color.substring(1) + ')');
+            }
+            return l;
+        }
+
+        function defs() {
+            var d = document.createElementNS(SVG_NS, 'defs');
+            for (var name in SE_COLORS) {
+                var c = SE_COLORS[name];
+                var id = 'se-arrow-' + c.substring(1);
+                if (d.querySelector('#' + id)) continue;
+                var m = document.createElementNS(SVG_NS, 'marker');
+                m.setAttribute('id', id);
+                m.setAttribute('viewBox', '0 0 10 10');
+                m.setAttribute('refX', '5');
+                m.setAttribute('refY', '5');
+                m.setAttribute('markerWidth', '6');
+                m.setAttribute('markerHeight', '6');
+                m.setAttribute('orient', 'auto-start-reverse');
+                var p = document.createElementNS(SVG_NS, 'path');
+                p.setAttribute('d', 'M0,1 L9,5 L0,9 z');
+                p.setAttribute('fill', c);
+                m.appendChild(p);
+                d.appendChild(m);
+            }
+            var hatch = document.createElementNS(SVG_NS, 'pattern');
+            hatch.setAttribute('id', 'se-hatch');
+            hatch.setAttribute('width', '6');
+            hatch.setAttribute('height', '6');
+            hatch.setAttribute('patternUnits', 'userSpaceOnUse');
+            hatch.setAttribute('patternTransform', 'rotate(45)');
+            var hl = document.createElementNS(SVG_NS, 'line');
+            hl.setAttribute('x1', '0');
+            hl.setAttribute('y1', '0');
+            hl.setAttribute('x2', '0');
+            hl.setAttribute('y2', '6');
+            hl.setAttribute('stroke', SE_COLORS.title);
+            hl.setAttribute('stroke-width', '2');
+            hl.setAttribute('stroke-opacity', '0.45');
+            hatch.appendChild(hl);
+            d.appendChild(hatch);
+            overlay.appendChild(d);
+        }
+
+        /** Bands for a container's title / footer, stack margins and border, gaps between children, and what resizeParent / resizeLast did. */
+        function drawContainer(c, cs, s, before, edited) {
+            var st = scratch.view.getState(c);
+            if (!st) return;
+            var keysOf = function (list) { return edited ? list : []; };
+
+            var start = typeof scratch.getActualStartSize === 'function' ? scratch.getActualStartSize(c, true) : null;
+            if (start && (start.x || start.y || start.width || start.height)) {
+                var sides = [
+                    [st.x, st.y, st.width, start.y * s], [st.x, st.y, start.x * s, st.height],
+                    [st.x + st.width - start.width * s, st.y, start.width * s, st.height], [st.x, st.y + st.height - start.height * s, st.width, start.height * s]
+                ];
+                var size = Math.max(start.x, start.y, start.width, start.height);
+                sides.forEach(function (r) {
+                    if (r[2] > 0.5 && r[3] > 0.5) {
+                        box(r[0], r[1], r[2], r[3], SE_COLORS.title, { fill: 'url(#se-hatch)', fillOpacity: 1, stroke: false }, keysOf(['startSize', 'horizontal']),
+                            'Title band: startSize ' + size + ' (the children are laid out beside it)');
+                        label(r[0] + r[2] / 2, r[1] + Math.min(r[3], 14) / 2 + 1, 'startSize ' + size, SE_COLORS.title, keysOf(['startSize', 'horizontal']));
+                    }
+                });
+            }
+
+            var layout = cs.childLayout;
+            var kids = [];
+            for (var i = 0; i < scratch.getModel().getChildCount(c); i++) {
+                var k = scratch.getModel().getChildAt(c, i);
+                if (scratch.getModel().isVertex(k) && scratch.view.getState(k)) kids.push(k);
+            }
+
+            kids.forEach(function (k) {
+                if (k.siloExample) {
+                    var ks = scratch.view.getState(k);
+                    label(ks.x + ks.width / 2, ks.y + 8, 'example', SE_COLORS.example, keysOf(['childLayout']));
+                }
+            });
+
+            if (layout === 'stackLayout') {
+                var horizontal = flag(cs, 'horizontalStack', true);
+                var border = num(cs, 'stackBorder', 0);
+                var m = { top: num(cs, 'marginTop', 0), right: num(cs, 'marginRight', 0), bottom: num(cs, 'marginBottom', 0), left: num(cs, 'marginLeft', 0) };
+                var head = start || { x: 0, y: 0, width: 0, height: 0 };
+                var inner = {
+                    x: st.x + (head.x + border) * s, y: st.y + (head.y + border) * s,
+                    r: st.x + st.width - (head.width + border) * s, b: st.y + st.height - (head.height + border) * s
+                };
+
+                if (border > 0) {
+                    box(st.x + head.x * s, st.y + head.y * s, st.width - (head.x + head.width) * s, st.height - (head.y + head.height) * s,
+                        SE_COLORS.border, { dash: '2 2' }, keysOf(['stackBorder']), 'stackBorder ' + border);
+                    label(st.x + head.x * s + 2, st.y + head.y * s + 6, 'stackBorder ' + border, SE_COLORS.border, keysOf(['stackBorder']), 'start');
+                }
+
+                [['marginTop', inner.x, inner.y, inner.r - inner.x, m.top * s], ['marginBottom', inner.x, inner.b - m.bottom * s, inner.r - inner.x, m.bottom * s],
+                 ['marginLeft', inner.x, inner.y, m.left * s, inner.b - inner.y], ['marginRight', inner.r - m.right * s, inner.y, m.right * s, inner.b - inner.y]]
+                    .forEach(function (band) {
+                        if (band[3] <= 0.5 || band[4] <= 0.5) return;
+                        box(band[1], band[2], band[3], band[4], SE_COLORS.margin, { fill: SE_COLORS.margin, stroke: false }, keysOf([band[0]]), band[0] + ' ' + m[band[0].substring(6).toLowerCase()]);
+                        label(band[1] + band[3] / 2, band[2] + band[4] / 2, band[0] + ' ' + m[band[0].substring(6).toLowerCase()], SE_COLORS.margin, keysOf([band[0]]));
+                    });
+
+                // the gaps between children, and the dimension the layout fills
+                for (var g = 0; g + 1 < kids.length; g++) {
+                    var a = scratch.view.getState(kids[g]), b = scratch.view.getState(kids[g + 1]);
+                    var gap = horizontal ? b.x - (a.x + a.width) : b.y - (a.y + a.height);
+                    if (gap > 1) {
+                        if (horizontal) {
+                            line(a.x + a.width, a.y + a.height / 2, b.x, a.y + a.height / 2, SE_COLORS.gap, keysOf(['stackSpacing', 'allowGaps']), '', true);
+                            label((a.x + a.width + b.x) / 2, a.y + a.height / 2 - 8, String(Math.round(gap / s)), SE_COLORS.gap, keysOf(['stackSpacing']));
+                        } else {
+                            line(a.x + a.width / 2, a.y + a.height, a.x + a.width / 2, b.y, SE_COLORS.gap, keysOf(['stackSpacing', 'allowGaps']), '', true);
+                            label(a.x + a.width / 2 + 14, (a.y + a.height + b.y) / 2, String(Math.round(gap / s)), SE_COLORS.gap, keysOf(['stackSpacing']));
+                        }
+                    }
+                }
+
+                if (kids.length) {
+                    var first = scratch.view.getState(kids[0]);
+                    if (horizontal)
+                        line(first.x + 6, first.y + 2, first.x + 6, first.y + first.height - 2, SE_COLORS.gap, keysOf(['horizontalStack']), '3 2', true);
+                    else
+                        line(first.x + 2, first.y + 6, first.x + first.width - 2, first.y + 6, SE_COLORS.gap, keysOf(['horizontalStack']), '3 2', true);
+
+                    var resizeParent = flag(cs, 'resizeParent', true);
+                    if (!resizeParent && flag(cs, 'resizeLast', false)) {
+                        var last = scratch.view.getState(kids[kids.length - 1]);
+                        box(last.x, last.y, last.width, last.height, SE_COLORS.gap, { fill: 'url(#se-hatch)', fillOpacity: 1, width: 2 }, keysOf(['resizeLast']),
+                            'resizeLast: the last child fills the rest of the container');
+                        label(last.x + last.width / 2, last.y + last.height / 2, 'resizeLast', SE_COLORS.gap, keysOf(['resizeLast']));
+                    }
+                }
+            } else if (layout === 'treeLayout' || layout === 'flowLayout') {
+                var pad = num(cs, 'parentPadding', 20);
+                box(st.x + pad * s, st.y + pad * s, st.width - 2 * pad * s, st.height - 2 * pad * s, SE_COLORS.margin, { dash: '3 3' }, keysOf(['parentPadding']), 'parentPadding ' + pad);
+                label(st.x + pad * s + 2, st.y + pad * s - 6, 'parentPadding ' + pad, SE_COLORS.margin, keysOf(['parentPadding']), 'start');
+            }
+
+            // what the layout did to the container itself
+            if (before && layout) {
+                var bw = Math.round(before.width), bh = Math.round(before.height);
+                var aw = Math.round(st.width / s), ah = Math.round(st.height / s);
+                if (bw !== aw || bh !== ah) {
+                    var keys = keysOf(['resizeParent', 'resizeParentMax', 'childLayout']);
+                    var change = [bw !== aw ? 'width ' + bw + ' → ' + aw : '', bh !== ah ? 'height ' + bh + ' → ' + ah : ''].filter(Boolean).join(', ');
+                    label(st.x + st.width / 2, st.y + st.height + 9, change, SE_COLORS.gap, keys);
+                }
+            }
+        }
+
+        function drawLabel(st, cs, s) {
+            var text = st.text;
+            if (!text || !text.bounds || flag(cs, 'noLabel', false)) return null;
+            // text.bounds is anchored by the alignment: its corner is at bounds + margin * size (margin -0.5 centers it)
+            var m = text.margin || { x: 0, y: 0 };
+            var lb = new window.mxRectangle(text.bounds.x + m.x * text.bounds.width, text.bounds.y + m.y * text.bounds.height, text.bounds.width, text.bounds.height);
+            var keys = SE_SPACING_KEYS.concat(['labelPosition', 'verticalLabelPosition', 'labelWidth', 'overflow', 'blockSpacing']);
+            var inside = !isEdge && lb.x >= st.x - 0.5 && lb.y >= st.y - 0.5 && lb.x + lb.width <= st.x + st.width + 0.5 && lb.y + lb.height <= st.y + st.height + 0.5;
+
+            if (inside && !isEdge) {
+                [['spacingTop', st.x, st.y, st.width, lb.y - st.y, text.spacingTop], ['spacingBottom', st.x, lb.y + lb.height, st.width, st.y + st.height - lb.y - lb.height, text.spacingBottom],
+                 ['spacingLeft', st.x, lb.y, lb.x - st.x, lb.height, text.spacingLeft], ['spacingRight', lb.x + lb.width, lb.y, st.x + st.width - lb.x - lb.width, lb.height, text.spacingRight]]
+                    .forEach(function (band) {
+                        if (band[3] <= 0.3 || band[4] <= 0.3) return;
+                        box(band[1], band[2], band[3], band[4], SE_COLORS.spacing, { fill: SE_COLORS.spacing, stroke: false, fillOpacity: 0.22 }, [band[0], 'spacing'],
+                            band[0] + ': ' + band[5] + ' (spacing + ' + band[0] + ')');
+                    });
+            }
+
+            if (lb.width > 0.5 && lb.height > 0.5) box(lb.x, lb.y, lb.width, lb.height, SE_COLORS.label, { dash: '4 2' }, keys,
+                'Label box ' + Math.round(lb.width / s) + ' × ' + Math.round(lb.height / s) + ': the text is aligned in it');
+
+            var bb = text.boundingBox;
+            if (bb && bb.width > 0 && bb.height > 0)
+                box(bb.x, bb.y, bb.width, bb.height, SE_COLORS.text, {}, ['align', 'verticalAlign', 'whiteSpace', 'html', 'fontSize', 'fontFamily', 'labelPadding', 'fontStyle'],
+                    'The text: ' + Math.round(bb.width / s) + ' × ' + Math.round(bb.height / s));
+            return { inside: inside, bounds: lb, text: bb };
+        }
+
+        var before = null;   // absolute bounds of the copied cells as they are in the diagram, by original id
+        var lastOwn = null;
+
+        function update(tokens) {
+            // a token still being typed (key=) is left out, so the preview does not jump
+            tokens = tokens.filter(function (t) { return t.named || t.value !== ''; });
+            var edited = tokensToStyle(tokens);
+            var style = serializeTokens(tokens);
+
+            // the tokens that changed since the last update (first update: nothing pulses)
+            changedKeys = {};
+            if (lastOwn) {
+                var k;
+                for (k in edited.own) if (lastOwn.own[k] !== edited.own[k]) changedKeys[k] = true;
+                for (k in lastOwn.own) if (!(k in edited.own)) changedKeys[k] = true;
+                if (edited.named.join(';') !== lastOwn.named.join(';')) changedKeys['*'] = true;
+                if (Object.keys(changedKeys).length) changedKeys['*'] = true;
+            }
+            lastOwn = edited;
+
+            // first without examples, to see whether the layout has children of its own
+            var built = build(style, false);
+            var target = built.target;
+            var sm = scratch.getModel();
+            var cs = scratch.getCellStyle(target) || {};
+            var realKids = 0;
+            for (var i = 0; i < sm.getChildCount(target); i++) if (sm.isVertex(sm.getChildAt(target, i))) realKids++;
+            var examples = !isEdge && !!cs.childLayout && realKids === 0;
+            if (examples) {
+                built = build(style, true);
+                target = built.target;
+                cs = scratch.getCellStyle(target) || {};
+            }
+
+            if (!before) {
+                before = {};
+                built.pairs.forEach(function (p) { before[p.orig.id] = absBounds(p.orig); });
+            }
+
+            // autosize: the size draw.io would give the cell
+            var preferred = null;
+            if (!isEdge && flag(cs, 'autosize', false) && typeof scratch.getPreferredSizeForCell === 'function')
+                preferred = scratch.getPreferredSizeForCell(target);
+
+            // fit everything (the copies, the cells as they are now, the autosize outline) into the area
+            scratch.view.scaleAndTranslate(1, 0, 0);
+            var bounds = scratch.getGraphBounds();
+            bounds = bounds ? bounds.clone() : new window.mxRectangle(0, 0, 1, 1);
+            built.pairs.forEach(function (p) { if (before[p.orig.id] && model.isVertex(p.orig)) bounds.add(before[p.orig.id]); });
+            var ts = scratch.view.getState(target);
+            if (preferred && ts) bounds.add(new window.mxRectangle(ts.x, ts.y, preferred.width, preferred.height));
+            var ps = num(cs, 'perimeterSpacing', 0);
+            bounds.grow(Math.max(14, ps + 6));
+
+            var W = Math.max(40, host.clientWidth), H = Math.max(40, host.clientHeight - 14);
+            var s = Math.min(2, W / Math.max(1, bounds.width), H / Math.max(1, bounds.height));
+            scratch.view.scaleAndTranslate(s, (W / s - bounds.width) / 2 - bounds.x, (H / s - bounds.height) / 2 - bounds.y);
+            var t = scratch.view.translate;
+
+            while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
+            defs();
+            var st = scratch.view.getState(target);
+            if (!st) return { notes: [], box: null };
+
+            // the cells as they are now, where Apply would move or resize them
+            var moved = [];
+            built.pairs.forEach(function (p) {
+                var was = before[p.orig.id], now = scratch.view.getState(p.copy);
+                if (!was || !now || !model.isVertex(p.orig)) return;
+                var nx = now.x / s - t.x, ny = now.y / s - t.y, nw = now.width / s, nh = now.height / s;
+                if (Math.abs(was.x - nx) > 0.5 || Math.abs(was.y - ny) > 0.5 || Math.abs(was.width - nw) > 0.5 || Math.abs(was.height - nh) > 0.5) {
+                    moved.push({ cell: p.orig, was: was, now: { x: nx, y: ny, width: nw, height: nh } });
+                    box((was.x + t.x) * s, (was.y + t.y) * s, was.width * s, was.height * s, SE_COLORS.before, { dash: '5 3' }, ['*'],
+                        'Now: ' + Math.round(was.width) + ' × ' + Math.round(was.height) + ' (the solid shape is after Apply)');
+                }
+            });
+
+            // the containers: the parent (its own style) and the cell (the edited one)
+            if (!isEdge && parentIsVertex) {
+                var pc = built.root;
+                drawContainer(pc, scratch.getCellStyle(pc) || {}, s, before[parent.id], false);
+            }
+            if (!isEdge) drawContainer(target, cs, s, before[cell.id], true);
+
+            // perimeter spacing
+            if (!isEdge && ps > 0) {
+                box(st.x - ps * s, st.y - ps * s, st.width + 2 * ps * s, st.height + 2 * ps * s, SE_COLORS.perimeter, { dash: '3 3', rx: 3 }, ['perimeterSpacing'],
+                    'perimeterSpacing ' + ps + ': connectors end on this line');
+                label(st.x + st.width / 2, st.y - ps * s - 6, 'perimeterSpacing ' + ps, SE_COLORS.perimeter, ['perimeterSpacing']);
+            }
+
+            if (isEdge && st.absolutePoints && st.absolutePoints.length > 1) {
+                var pts = st.absolutePoints;
+                [[true, 'sourcePerimeterSpacing', pts[0]], [false, 'targetPerimeterSpacing', pts[pts.length - 1]]].forEach(function (end) {
+                    var term = st.getVisibleTerminalState ? st.getVisibleTerminalState(end[0]) : null;
+                    var gap = num(cs, end[1], 0) + (term ? num(term.style, 'perimeterSpacing', 0) : 0);
+                    if (gap > 0 && end[2]) {
+                        el('circle', { cx: end[2].x, cy: end[2].y, r: Math.max(2, gap * s), fill: 'none', stroke: SE_COLORS.perimeter, 'stroke-dasharray': '2 2' },
+                            [end[1], 'perimeterSpacing'], end[1] + ' + the terminal\'s perimeterSpacing: ' + gap);
+                        label(end[2].x, end[2].y - gap * s - 7, String(gap), SE_COLORS.perimeter, [end[1]]);
+                    }
+                });
+            }
+
+            var lab = drawLabel(st, cs, s);
+
+            // autosize: the size the cell gets the next time it is autosized
+            if (preferred) {
+                box(st.x, st.y, preferred.width * s, preferred.height * s, SE_COLORS.autosize, { dash: '6 3', width: 1.6 }, ['autosize'].concat(SE_SPACING_KEYS),
+                    'autosize: ' + Math.round(preferred.width) + ' × ' + Math.round(preferred.height));
+                label(st.x + preferred.width * s - 2, st.y + preferred.height * s + 8, 'autosize ' + Math.round(preferred.width) + ' × ' + Math.round(preferred.height),
+                    SE_COLORS.autosize, ['autosize'], 'end');
+            }
+
+            // relative geometry: a fraction of the parent plus an offset
+            var geo = model.getGeometry(cell);
+            if (!isEdge && geo && geo.relative && parentIsVertex) {
+                var pst = scratch.view.getState(built.root);
+                if (pst) {
+                    var fx = pst.x + geo.x * pst.width, fy = pst.y + geo.y * pst.height;
+                    line(fx, pst.y, fx, pst.y + pst.height, SE_COLORS.relative, ['relative'], '1 3');
+                    line(pst.x, fy, pst.x + pst.width, fy, SE_COLORS.relative, ['relative'], '1 3');
+                    el('circle', { cx: fx, cy: fy, r: 3, fill: SE_COLORS.relative }, ['relative']);
+                    var off = geo.offset || { x: 0, y: 0 };
+                    if (off.x || off.y) line(fx, fy, fx + off.x * s, fy + off.y * s, SE_COLORS.relative, ['relative'], '', true);
+                    label(fx + 4, fy - 8, 'x ' + geo.x + ', y ' + geo.y + ' of parent', SE_COLORS.relative, ['relative'], 'start');
+                }
+            }
+
+            // the legend: only what is drawn
+            var shown = [['before', 'now (before Apply)', moved.length > 0], ['label', 'label box', !!(lab && lab.bounds.width > 0.5)], ['text', 'text', !!(lab && lab.text)],
+                ['spacing', 'spacing', !!(lab && lab.inside)], ['autosize', 'autosize', !!preferred], ['perimeter', 'perimeter', ps > 0]];
+            legend.innerHTML = '';
+            shown.forEach(function (entry) {
+                if (!entry[2]) return;
+                var span = document.createElement('span');
+                span.innerHTML = '<i style="border-color:' + SE_COLORS[entry[0]] + '"></i>' + entry[1];
+                legend.appendChild(span);
+            });
+
+            var text = st.text;
+            var boxModel = {
+                edge: isEdge,
+                perimeter: ps,
+                stroke: num(cs, 'strokeWidth', 1),
+                width: Math.round(st.width / s), height: Math.round(st.height / s),
+                spacing: text ? { top: text.spacingTop, right: text.spacingRight, bottom: text.spacingBottom, left: text.spacingLeft, base: text.spacing } : null,
+                labelBox: lab && lab.bounds.width > 0.5 ? { width: Math.round(lab.bounds.width / s), height: Math.round(lab.bounds.height / s), inside: lab.inside } : null,
+                text: lab && lab.text ? { width: Math.round(lab.text.width / s), height: Math.round(lab.text.height / s) } : null,
+                labelPadding: cs.labelPadding !== undefined ? String(cs.labelPadding) : '0'
+            };
+
+            return {
+                notes: styleNotes(edited, cs, {
+                    graph: scratch, target: target, cell: cell, isEdge: isEdge, kids: realKids, examples: examples, moved: moved, preferred: preferred,
+                    base: graph.getStylesheet().getCellStyle(edited.named.join(';'),
+                        isEdge ? graph.getStylesheet().getDefaultEdgeStyle() : graph.getStylesheet().getDefaultVertexStyle()) || {},
+                    relative: !isEdge && geo && geo.relative && parentIsVertex ? geo : null,
+                    parentStyle: parentIsVertex ? graph.getCellStyle(parent) : null,
+                    hasLabel: !!(text && st.text && graph.getLabel(cell)), cellCount: 1
+                }),
+                box: boxModel,
+                changed: changedKeys
+            };
+        }
+
+        return {
+            update: update,
+            destroy: function () {
+                try { scratch.destroy(); } catch (e) { /* the dialog is going anyway */ }
+                if (host.parentNode) host.parentNode.removeChild(host);
+                if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+                if (legend.parentNode) legend.parentNode.removeChild(legend);
+            }
+        };
+    }
+
+    /**
+     * What the style does that is not visible in it: [{ level: noop | warning | behavior | info | change, keys: [], text }].
+     * own is what the editor holds, cs the cell's whole resolved style (named styles, defaults, the edit).
+     */
+    function styleNotes(edited, cs, ctx) {
+        var own = edited.own, notes = [];
+        function note(level, keys, text) { notes.push({ level: level, keys: keys, text: text }); }
+        function has(k) { return Object.prototype.hasOwnProperty.call(own, k); }
+
+        var layout = cs.childLayout;
+        var stack = layout === 'stackLayout';
+
+        // layout tokens that nothing reads here
+        var stackOnly = SE_STACK_KEYS.filter(has);
+        if (!stack && stackOnly.length)
+            note('noop', stackOnly, 'Only stackLayout reads ' + stackOnly.join(', ') + (layout ? ' (childLayout is ' + layout + ')' : ' (no childLayout)') + ': no effect.');
+        if (has('resizeParent') && !layout) note('noop', ['resizeParent'], 'resizeParent is read by layouts only (no childLayout): no effect.');
+        if (has('parentPadding') && layout !== 'treeLayout' && layout !== 'flowLayout') note('noop', ['parentPadding'], 'Only treeLayout and flowLayout read parentPadding: no effect.');
+
+        if (stack) {
+            var horizontal = flag(cs, 'horizontalStack', true);
+            var resizeParent = flag(cs, 'resizeParent', true);
+            note('info', ['childLayout', 'horizontalStack'], 'Children are lined up ' + (horizontal ? 'left to right' : 'top to bottom') + ' and stretched to the container\'s ' +
+                (horizontal ? 'height' : 'width') + ' (less title, margins and stackBorder): their own ' + (horizontal ? 'heights' : 'widths') + ' are replaced.');
+            if (resizeParent)
+                note('info', ['resizeParent', 'resizeParentMax'], flag(cs, 'resizeParentMax', true)
+                    ? 'The container grows to fit its children but never shrinks (resizeParentMax=1).'
+                    : 'The container grows or shrinks to fit its children exactly (resizeParentMax=0).');
+            if (flag(cs, 'resizeLast', false) && resizeParent)
+                note('warning', ['resizeLast', 'resizeParent'], 'resizeLast does nothing while resizeParent is on (it is unless resizeParent=0): the container fits the children instead of the last child filling the container.');
+            if (has('resizeParentMax') && !resizeParent) note('noop', ['resizeParentMax'], 'resizeParentMax only counts while resizeParent is on: no effect.');
+            if (flag(cs, 'allowGaps', false)) note('info', ['allowGaps', 'stackUnitSize'], 'Gaps you leave between children are kept, in steps of ' + num(cs, 'stackUnitSize', 20) + '.');
+            if (has('stackUnitSize') && !flag(cs, 'allowGaps', false)) note('noop', ['stackUnitSize'], 'stackUnitSize only counts with allowGaps=1: no effect.');
+        }
+
+        if (layout && SE_LAYOUTS.indexOf(layout) < 0 && !/^[\[%]/.test(layout)) note('warning', ['childLayout'], '\'' + layout + '\' is not a layout draw.io knows: no effect.');
+        if (layout && ctx.examples) note('info', ['childLayout'], 'No children yet: the preview lays out three examples.');
+        if (layout && !ctx.isEdge && cs.container !== '1' && !(ctx.graph.isSwimlane && ctx.graph.isSwimlane(ctx.target)) && !(ctx.graph.isTable && ctx.graph.isTable(ctx.target)))
+            note('warning', ['container', 'childLayout'], 'container=1 is not set: shapes can\'t be dropped into it, so only children added otherwise are laid out.');
+
+        // a parent's layout overrides this cell's position and size
+        var ps = ctx.parentStyle;
+        if (ps && ps.childLayout === 'stackLayout')
+            note('info', [], 'Its parent\'s stackLayout places it and sets its ' + (flag(ps, 'horizontalStack', true) ? 'height' : 'width') + ': x, y and that size are overridden.');
+        else if (ps && ps.childLayout) note('info', [], 'Its parent\'s ' + ps.childLayout + ' places it: its position is overridden.');
+
+        // label
+        var html = flag(cs, 'html', false);
+        if (cs.whiteSpace === 'wrap' && !html) note('warning', ['whiteSpace', 'html'], 'Word wrap needs html=1: this label does not wrap.');
+        if (has('overflow') && !html) note('noop', ['overflow'], 'overflow only applies to HTML labels (html=1): no effect.');
+        if (html && /^(fill|width)$/.test(cs.overflow || '')) note('info', ['overflow', 'spacing'], 'With overflow=' + cs.overflow + ' the label box is not made smaller by spacing.');
+        if (html && cs.overflow === 'block' && !flag(cs, 'blockSpacing', false)) note('info', ['overflow', 'blockSpacing'], 'With overflow=block, spacing is ignored unless blockSpacing=1.');
+        if (has('blockSpacing') && cs.overflow !== 'block') note('noop', ['blockSpacing'], 'blockSpacing only counts with overflow=block: no effect.');
+        var spacingSet = SE_SPACING_KEYS.filter(has);
+        if (spacingSet.length && !ctx.hasLabel) note('noop', spacingSet, 'The cell has no label: spacing moves nothing (it still counts for autosize).');
+        if ((cs.labelPosition && cs.labelPosition !== 'center') && (has('spacingLeft') || has('spacingRight') || has('spacing')))
+            note('info', ['labelPosition', 'spacingLeft', 'spacingRight'], 'The label box is beside the shape, as wide as the shape: left / right spacing shifts it, without making it narrower.');
+        if (has('labelWidth') && (has('spacingLeft') || has('spacingRight'))) note('info', ['labelWidth', 'spacingLeft', 'spacingRight'], 'With labelWidth, left / right spacing shifts the label box, without making it narrower.');
+        if (has('labelPadding') && !cs.labelBackgroundColor && !cs.labelBorderColor && !/^(fill|width|block)$/.test(cs.overflow || ''))
+            note('noop', ['labelPadding'], 'labelPadding only shows around a label background or border (labelBackgroundColor / labelBorderColor): no visible effect.');
+        if (has('fontStyle') && isNumber(own.fontStyle)) {
+            var fs = parseInt(own.fontStyle, 10), parts = [];
+            if (fs & 1) parts.push('bold');
+            if (fs & 2) parts.push('italic');
+            if (fs & 4) parts.push('underline');
+            if (fs & 8) parts.push('strikethrough');
+            note('info', ['fontStyle'], 'fontStyle=' + fs + ': ' + (parts.length ? parts.join(' + ') : 'plain') + '.');
+        }
+        if (flag(cs, 'noLabel', false)) note('behavior', ['noLabel'], 'The label is hidden, but it is still there (search and export find it).');
+
+        // size
+        if (flag(cs, 'autosize', false)) {
+            note('behavior', ['autosize'], 'autosize applies when the label is edited, when the cell is inserted and with Arrange > Autosize, not on Apply' +
+                (ctx.preferred ? ': it would become ' + Math.round(ctx.preferred.width) + ' × ' + Math.round(ctx.preferred.height) + ' (purple outline)' : '') + '.');
+            var unsetSides = ['spacingTop', 'spacingRight', 'spacingBottom', 'spacingLeft'].filter(function (k) { return cs[k] === undefined; });
+            if (unsetSides.length) note('info', ['autosize'].concat(unsetSides), 'autosize counts unset ' + unsetSides.join(', ') + ' as 2 each (the label uses 0), so it leaves a little extra room.');
+            if (ctx.kids > 0) note('info', ['autosize'], 'autosize fits the label only; the children are not taken into account.');
+        }
+
+        // behavior that does not show
+        var locks = [['movable', 'moved'], ['resizable', 'resized'], ['rotatable', 'rotated'], ['deletable', 'deleted'], ['editable', 'edited (its label)'],
+            ['cloneable', 'duplicated'], ['connectable', 'connected to'], ['bendable', 'bent']]
+            .filter(function (l) { return own[l[0]] === '0'; });
+        if (locks.length) note('behavior', locks.map(function (l) { return l[0]; }), 'Can\'t be ' + locks.map(function (l) { return l[1]; }).join(', ') + '.');
+        if (own.locked === '1') note('behavior', ['locked'], 'Locked: clicking does not select it; it can\'t be moved, resized or deleted (Edit > Select still reaches it).');
+        if (own.pointerEvents === '0') note('behavior', ['pointerEvents'], 'Clicks on its empty fill go through to what is behind it.');
+        if (own.part === '1') note('behavior', ['part'], 'Clicking it selects its parent; it moves only with the parent.');
+        if (own.container === '1') note('behavior', ['container'], 'Shapes dropped on it become its children and move with it.');
+        if (own.dropTarget === '0') note('behavior', ['dropTarget'], 'Shapes dropped on it are not added to it.');
+        if (own.recursiveResize === '0') note('behavior', ['recursiveResize'], 'Resizing it leaves its children\'s sizes alone.');
+        if (own.collapsible === '0') note('behavior', ['collapsible'], 'No +/- icon: it can\'t be folded.');
+        if (has('perimeterSpacing') && !ctx.isEdge) note('info', ['perimeterSpacing'], 'Connectors stop ' + own.perimeterSpacing + ' outside the outline (orange line).');
+
+        if (ctx.relative)
+            note('info', ['relative'], 'Its position is relative: x ' + ctx.relative.x + ' and y ' + ctx.relative.y + ' are fractions of the parent\'s size' +
+                (ctx.relative.offset && (ctx.relative.offset.x || ctx.relative.offset.y) ? ', plus an offset of ' + ctx.relative.offset.x + ', ' + ctx.relative.offset.y : '') +
+                ', so it moves along when the parent is resized.');
+
+        // tokens that repeat what is in effect without them: the named styles and the default style, else the built-in default
+        var builtIn = { resizeParent: '1', resizeParentMax: '1', resizeLast: '0', horizontalStack: '1', allowGaps: '0', stackSpacing: '0', stackBorder: '0',
+            marginTop: '0', marginRight: '0', marginBottom: '0', marginLeft: '0', spacingTop: '0', spacingRight: '0', spacingBottom: '0', spacingLeft: '0',
+            perimeterSpacing: '0', autosize: '0', recursiveResize: '1', movable: '1', resizable: '1', deletable: '1', editable: '1', html: '0', noLabel: '0' };
+        var same = Object.keys(own).filter(function (k) {
+            var base = ctx.base[k];
+            return base !== undefined && base !== null ? String(base) === own[k] : builtIn[k] === own[k];
+        });
+        if (same.length) note('noop', same, same.join(', ') + (same.length > 1 ? ' repeat' : ' repeats') + ' what is in effect without ' +
+            (same.length > 1 ? 'them (named or default style, or the built-in default)' : 'it (named or default style, or the built-in default)') + ': no effect.');
+
+        // what Apply moves
+        ctx.moved.forEach(function (m) {
+            var resized = Math.round(m.was.width) !== Math.round(m.now.width) || Math.round(m.was.height) !== Math.round(m.now.height);
+            var what = resized ? 'resizes ' + (m.cell === ctx.cell ? 'this cell' : 'cell ' + m.cell.id) + ' from ' + Math.round(m.was.width) + ' × ' +
+                Math.round(m.was.height) + ' to ' + Math.round(m.now.width) + ' × ' + Math.round(m.now.height) : 'moves ' + (m.cell === ctx.cell ? 'this cell' : 'cell ' + m.cell.id);
+            note('change', [], 'Apply ' + what + ' (dashed: where it is now).');
+        });
+
+        return notes;
+    }
+
+    // ---- the dialog ----------------------------------------------------------------------------------------------------
+
+    function showStyleEditor(ui) {
+        var graph = ui.editor.graph;
+        var cells = graph.getEditableCells(graph.getSelectionCells());
+        if (!cells || cells.length === 0) return;
+
+        installStyleEditorCss();
+        var model = graph.getModel();
+        var cell = cells[0];
+        var original = model.getStyle(cell) || '';
+        var catalog = styleCatalog(graph, cells);
+        var colors = menuColors(ui.container || document.body);
+        var dark = colors.dark;
+
+        var root = document.createElement('div');
+        root.className = 'se-root';
+        var vars = dark
+            ? { key: '#d38cf5', named: '#4fd1c5', punct: '#9a9a9a', num: '#79b8ff', enum: '#ffab70', json: '#d6d67a', halo: '#1e1e1e' }
+            : { key: '#a626a4', named: '#0b7a75', punct: '#8a8a8a', num: '#1c6fd1', enum: '#b5530a', json: '#6b6b00', halo: '#ffffff' };
+        for (var v in vars) root.style.setProperty('--se-' + v, vars[v]);
+
+        // header
+        var head = document.createElement('div');
+        head.className = 'se-head';
+        var title = document.createElement('div');
+        title.className = 'se-title';
+        title.appendChild(icon('#silo', '', 16));
+        title.appendChild(document.createTextNode(window.mxResources.get('editStyle') || 'Edit Style'));
+        head.appendChild(title);
+        var sub = document.createElement('div');
+        sub.className = 'se-sub';
+        var name = (graph.getLabel(cell) || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+        sub.textContent = (model.isEdge(cell) ? 'Connector' : 'Shape') + (name ? ' "' + name.substring(0, 40) + '"' : ' ' + cell.id) +
+            (cells.length > 1 ? ' and ' + (cells.length - 1) + ' more (all get this style)' : '');
+        head.appendChild(sub);
+        head.appendChild(toolButton('formatImage', 'Format (Shift+Alt+F)', false, function () { format(); }));
+        head.appendChild(toolButton('undoImage', 'Back to the style the cell has', false, function () { replaceAll(formatStyleText(original)); }));
+        root.appendChild(head);
+
+        var body = document.createElement('div');
+        body.className = 'se-body';
+        root.appendChild(body);
+
+        // the editor: a transparent textarea over its highlighted copy
+        var left = document.createElement('div');
+        left.className = 'se-left';
+        body.appendChild(left);
+        var code = document.createElement('div');
+        code.className = 'se-code';
+        var pre = document.createElement('pre');
+        pre.setAttribute('aria-hidden', 'true');
+        var area = document.createElement('textarea');
+        area.spellcheck = false;
+        area.setAttribute('autocomplete', 'off');
+        area.setAttribute('autocapitalize', 'off');
+        area.setAttribute('aria-label', 'Style');
+        area.style.caretColor = colors.fg;
+        code.appendChild(pre);
+        code.appendChild(area);
+        left.appendChild(code);
+
+        var info = document.createElement('div');
+        info.className = 'se-tokeninfo';
+        left.appendChild(info);
+        var problemsBox = document.createElement('div');
+        problemsBox.className = 'se-problems';
+        left.appendChild(problemsBox);
+
+        // the preview, its box model and the effects
+        var right = document.createElement('div');
+        right.className = 'se-right';
+        body.appendChild(right);
+        var previewArea = document.createElement('div');
+        previewArea.className = 'se-preview';
+        right.appendChild(previewArea);
+        var boxModelBox = document.createElement('div');
+        boxModelBox.className = 'se-bm';
+        right.appendChild(boxModelBox);
+        var effects = document.createElement('div');
+        effects.className = 'se-effects';
+        right.appendChild(effects);
+
+        // footer
+        var foot = document.createElement('div');
+        foot.className = 'se-foot';
+        var status = document.createElement('div');
+        status.className = 'se-status';
+        foot.appendChild(status);
+        var cancel = window.mxUtils.button(window.mxResources.get('cancel') || 'Cancel', function () { ui.hideDialog(); });
+        cancel.className = 'geBtn';
+        var applyButton = window.mxUtils.button(window.mxResources.get('apply') || 'Apply', function (e) { apply(e && e.shiftKey); });
+        applyButton.className = 'geBtn gePrimaryBtn';
+        applyButton.title = 'Ctrl+Enter; Shift+click applies even with errors';
+        foot.appendChild(cancel);
+        foot.appendChild(applyButton);
+        root.appendChild(foot);
+
+        var preview = null;
+        var tokens = [], problems = [];
+        var popup = null, popupItems = [], popupIndex = 0, popupCtx = null;
+
+        // ---- text, caret and highlighting
+
+        function setSelection(start, end) {
+            area.focus();
+            area.setSelectionRange(start, end === undefined ? start : end);
+        }
+
+        /** Replaces a range the way typing would (it can be undone with Ctrl+Z). */
+        function replaceRange(start, end, text, caretAt) {
+            area.focus();
+            area.setSelectionRange(start, end);
+            if (!document.execCommand('insertText', false, text)) {
+                area.setRangeText(text, start, end, 'end');
+                refresh();
+            }
+            if (caretAt !== undefined) area.setSelectionRange(caretAt, caretAt);
+        }
+
+        function replaceAll(text) { replaceRange(0, area.value.length, text, 0); }
+
+        function format() {
+            var caretToken = tokenAt(area.selectionStart);
+            var key = caretToken ? caretToken.key : null;
+            replaceAll(formatStyleText(area.value));
+            if (key) {
+                var again = tokens.filter(function (t) { return t.key === key; })[0];
+                if (again) setSelection(again.end);
+            }
+        }
+
+        function tokenAt(pos) {
+            for (var i = 0; i < tokens.length; i++) if (pos >= tokens[i].start && pos <= tokens[i].end) return tokens[i];
+            return null;
+        }
+
+        function ghostText() {
+            if (!popup || !popupItems.length || !popupCtx) return '';
+            var item = popupItems[popupIndex];
+            var caret = area.selectionStart;
+            if (caret !== area.selectionEnd || caret !== popupCtx.from + popupCtx.prefix.length) return '';
+            // only at the end of the line, where it can't push other text around
+            var rest = area.value.substring(caret).split('\n')[0];
+            if (/\S/.test(rest.replace(/^;/, ''))) return '';
+            if (item.text.indexOf(popupCtx.prefix) !== 0) return '';
+            return item.text.substring(popupCtx.prefix.length) + (popupCtx.kind === 'key' && item.kind === 'key' && !popupCtx.hasEq ? '=' : '');
+        }
+
+        function paint() {
+            pre.innerHTML = highlightStyleText(area.value, tokens, problems, catalog, area.selectionStart, ghostText());
+            pre.scrollTop = area.scrollTop;
+        }
+
+        var previewTimer = 0;
+
+        function refresh() {
+            tokens = parseStyleText(area.value);
+            problems = checkStyleText(area.value, tokens, catalog);
+            paint();
+            showProblems();
+            showTokenInfo();
+            clearTimeout(previewTimer);
+            previewTimer = setTimeout(updatePreview, 140);
+        }
+
+        function showProblems() {
+            problemsBox.innerHTML = '';
+            var counts = { error: 0, warning: 0, info: 0 };
+            problems.slice().sort(function (a, b) { return a.start - b.start; }).forEach(function (p) {
+                counts[p.level]++;
+                var row = document.createElement('div');
+                row.className = 'se-problem';
+                var dot = document.createElement('span');
+                dot.className = 'se-dot ' + p.level;
+                dot.textContent = p.level === 'error' ? '×' : p.level === 'warning' ? '!' : 'i';
+                row.appendChild(dot);
+                row.appendChild(document.createTextNode('Ln ' + lineOf(area.value, p.start) + ': ' + p.text));
+                if (p.fix) {
+                    var fix = document.createElement('button');
+                    fix.type = 'button';
+                    fix.className = 'se-fix';
+                    fix.textContent = p.fix.label;
+                    fix.addEventListener('click', function (e) {
+                        e.stopPropagation();
+                        replaceRange(p.fix.start, p.fix.end, p.fix.text, p.fix.start + p.fix.text.length);
+                    });
+                    row.appendChild(fix);
+                }
+                row.addEventListener('click', function () { setSelection(p.start, p.end); });
+                problemsBox.appendChild(row);
+            });
+            status.textContent = counts.error + counts.warning + counts.info === 0 ? tokens.length + ' tokens, no problems' :
+                [counts.error ? counts.error + ' error' + (counts.error > 1 ? 's' : '') : '', counts.warning ? counts.warning + ' warning' + (counts.warning > 1 ? 's' : '') : '',
+                    counts.info ? counts.info + ' note' + (counts.info > 1 ? 's' : '') : ''].filter(Boolean).join(', ');
+            status.style.color = counts.error ? '#e53935' : '';
+        }
+
+        function showTokenInfo() {
+            var t = tokenAt(area.selectionStart);
+            info.innerHTML = '';
+            if (!t) {
+                info.textContent = 'Ctrl+Space completes keys and values, Enter / ; start the next token, Shift+Alt+F formats, Ctrl+Enter applies.';
+                info.style.opacity = '0.7';
+                return;
+            }
+            info.style.opacity = '';
+            var head = document.createElement('code');
+            head.textContent = t.key;
+            info.appendChild(head);
+            if (t.named) {
+                var named = catalog.named[t.key];
+                info.appendChild(document.createTextNode(named
+                    ? ' named style: ' + Object.keys(named).map(function (k) { return k + '=' + named[k]; }).join('; ')
+                    : ' (no such named style)'));
+                return;
+            }
+            var known = catalog.keys[t.key];
+            if (!known) {
+                info.appendChild(document.createTextNode(' unknown key'));
+                return;
+            }
+            var bits = [];
+            if (known.label && known.label !== t.key) bits.push(known.label);
+            if (known.type) bits.push(known.type);
+            if (known.def !== undefined && known.def !== '') bits.push('default ' + known.def);
+            info.appendChild(document.createTextNode(' — ' + bits.join(' · ') + (known.doc ? '. ' + known.doc : '')));
+            var values = valuesFor(known, catalog);
+            if (values.length && values.length <= 24 && known.type !== 'color') {
+                var list = document.createElement('div');
+                list.style.cssText = 'opacity:.75;font-family:Consolas,monospace;font-size:11px;';
+                list.textContent = values.join(' | ');
+                info.appendChild(list);
+            }
+        }
+
+        // ---- the preview, the box model and the effects
+
+        function updatePreview() {
+            if (!preview) return;
+            var result = guard('styleEditor.preview', function () { return preview.update(tokens); });
+            if (!result) {
+                effects.textContent = 'The preview is not available for this cell.';
+                return;
+            }
+            showBoxModel(result.box, result.changed || {});
+            showEffects(result.notes, result.changed || {});
+        }
+
+        /** Jumps to the token for a key, or starts one. */
+        function pick(key) {
+            var t = tokens.filter(function (x) { return x.key === key && !x.named; }).pop();
+            if (t) {
+                setSelection(t.valueStart, t.valueEnd);
+                return;
+            }
+            var text = area.value;
+            var end = text.replace(/\s+$/, '').length;
+            var insert = (end > 0 && text.charAt(end - 1) !== ';' ? ';' : '') + (end > 0 ? '\n' : '') + key + '=';
+            replaceRange(end, text.length, insert, end + insert.length);
+            openCompletion(true);
+        }
+
+        function showBoxModel(bm, changed) {
+            boxModelBox.innerHTML = '';
+            if (!bm) return;
+
+            function val(text, key, title) {
+                var span = document.createElement('span');
+                span.className = 'se-val' + (String(text) === '0' || text === '-' ? ' se-zero' : '') + (changed[key] ? ' se-flash' : '');
+                span.textContent = text;
+                span.title = (title || key) + ' — click to edit';
+                span.addEventListener('click', function () { pick(key); });
+                return span;
+            }
+
+            function band(caption, color, sides, captionKey) {
+                var b = document.createElement('div');
+                b.className = 'se-band';
+                b.style.borderColor = color;
+                b.style.background = color.replace(/^#(..)(..)(..)$/, function (m, r, g, bl) {
+                    return 'rgba(' + parseInt(r, 16) + ',' + parseInt(g, 16) + ',' + parseInt(bl, 16) + ',0.13)';
+                });
+                var cap = document.createElement('span');
+                cap.className = 'se-cap';
+                cap.textContent = caption;
+                if (captionKey) {
+                    cap.style.cursor = 'pointer';
+                    cap.title = captionKey + ' — click to edit';
+                    cap.addEventListener('click', function () { pick(captionKey); });
+                }
+                b.appendChild(cap);
+                ['t', 'l', 'r', 'b'].forEach(function (side) {
+                    var cellEl = document.createElement('div');
+                    cellEl.className = 'se-' + side;
+                    if (sides && sides[side]) cellEl.appendChild(sides[side]);
+                    else cellEl.innerHTML = '&nbsp;';
+                    b.appendChild(cellEl);
+                });
+                var inner = document.createElement('div');
+                inner.className = 'se-in';
+                b.appendChild(inner);
+                return { band: b, inner: inner };
+            }
+
+            var outer = boxModelBox;
+            if (!bm.edge) {
+                var perim = band('perimeterSpacing', SE_COLORS.perimeter, { t: val(bm.perimeter, 'perimeterSpacing') }, 'perimeterSpacing');
+                outer.appendChild(perim.band);
+                var stroke = band('strokeWidth', SE_COLORS.border, { t: val(bm.stroke, 'strokeWidth') }, 'strokeWidth');
+                perim.inner.appendChild(stroke.band);
+                outer = stroke.inner;
+            }
+
+            var shapeBand = band((bm.edge ? 'connector' : 'shape') + (bm.edge ? '' : ' ' + bm.width + ' × ' + bm.height), SE_COLORS.before, null);
+            outer.appendChild(shapeBand.band);
+            if (!bm.spacing) {
+                shapeBand.inner.textContent = 'no label';
+                return;
+            }
+
+            var sp = bm.spacing;
+            var spacing = band('spacing ' + sp.base, SE_COLORS.spacing, {
+                t: val(sp.top, 'spacingTop', 'spacing + spacingTop'), r: val(sp.right, 'spacingRight', 'spacing + spacingRight'),
+                b: val(sp.bottom, 'spacingBottom', 'spacing + spacingBottom'), l: val(sp.left, 'spacingLeft', 'spacing + spacingLeft')
+            }, 'spacing');
+            shapeBand.inner.appendChild(spacing.band);
+
+            var lbText = bm.labelBox ? 'label box ' + bm.labelBox.width + ' × ' + bm.labelBox.height + (bm.labelBox.inside ? '' : ' (outside)') : 'label box';
+            var labelBand = band(lbText, SE_COLORS.label, { t: val(bm.labelPadding, 'labelPadding', 'labelPadding (around the text background)') });
+            spacing.inner.appendChild(labelBand.band);
+            var content = document.createElement('div');
+            content.className = 'se-content';
+            content.textContent = bm.text ? 'text ' + bm.text.width + ' × ' + bm.text.height : 'text';
+            labelBand.inner.appendChild(content);
+        }
+
+        function showEffects(notes, changed) {
+            effects.innerHTML = '';
+            var order = { change: 0, warning: 1, noop: 2, behavior: 3, info: 4 };
+            notes.sort(function (a, b) {
+                var ca = a.keys.some(function (k) { return changed[k]; }) ? 0 : 1, cb = b.keys.some(function (k) { return changed[k]; }) ? 0 : 1;
+                return ca - cb || order[a.level] - order[b.level];
+            });
+            if (!notes.length) {
+                effects.textContent = 'Nothing here has an effect you can\'t see.';
+                effects.style.opacity = '0.7';
+                return;
+            }
+            effects.style.opacity = '';
+            notes.forEach(function (n) {
+                var row = document.createElement('div');
+                row.className = 'se-effect' + (n.keys.some(function (k) { return changed[k]; }) ? ' se-changed se-flash' : '');
+                var dot = document.createElement('span');
+                dot.className = 'se-dot ' + n.level;
+                dot.textContent = { change: '⇄', warning: '!', noop: '∅', behavior: '⚙', info: 'i' }[n.level];
+                dot.title = { change: 'What Apply changes', warning: 'Probably not what you want', noop: 'No effect', behavior: 'Behavior (not visible)', info: 'How it works' }[n.level];
+                row.appendChild(dot);
+                var text = document.createElement('div');
+                text.appendChild(document.createTextNode(n.text + ' '));
+                n.keys.forEach(function (k) {
+                    if (k === 'relative' || k === '*') return;
+                    var chip = document.createElement('span');
+                    chip.className = 'se-chip';
+                    chip.textContent = k;
+                    chip.title = 'Go to ' + k;
+                    chip.addEventListener('click', function () { pick(k); });
+                    text.appendChild(chip);
+                    text.appendChild(document.createTextNode(' '));
+                });
+                row.appendChild(text);
+                effects.appendChild(row);
+            });
+        }
+
+        // ---- completion
+
+        function closeCompletion() {
+            if (popup) popup.remove();
+            popup = null;
+            popupItems = [];
+            popupCtx = null;
+            paint();
+        }
+
+        function openCompletion(explicit) {
+            var caret = area.selectionStart;
+            if (caret !== area.selectionEnd) return closeCompletion();
+            var ctx = completionContext(area.value, caret);
+            if (!ctx || (ctx.kind === 'value' && !catalog.keys[ctx.key])) return closeCompletion();
+            var items = completionItems(ctx, catalog, tokens, explicit);
+            if (!items.length) return closeCompletion();
+
+            var keep = popup && popupItems[popupIndex] ? popupItems[popupIndex].text : null;
+            popupCtx = ctx;
+            popupItems = items;
+            popupIndex = 0;
+            if (keep) items.forEach(function (it, i) { if (it.text === keep && it.text.toLowerCase().indexOf(ctx.prefix.toLowerCase()) === 0) popupIndex = i; });
+
+            if (!popup) {
+                popup = document.createElement('div');
+                popup.className = 'se-popup';
+                popup.setAttribute('role', 'listbox');
+                popup.style.background = colors.bg;
+                popup.style.color = colors.fg;
+                for (var v in vars) popup.style.setProperty('--se-' + v, vars[v]);
+                popup.addEventListener('mousedown', function (e) { e.preventDefault(); });
+                document.body.appendChild(popup);
+            }
+            renderCompletion();
+            paint();
+            placeCompletion();
+        }
+
+        function renderCompletion() {
+            popup.innerHTML = '';
+            var prefix = popupCtx.prefix;
+            popupItems.forEach(function (item, i) {
+                var row = document.createElement('div');
+                row.className = 'se-item' + (i === popupIndex ? ' se-sel' : '') + (item.set ? ' se-set' : '');
+                row.setAttribute('role', 'option');
+                var kind = document.createElement('span');
+                kind.className = 'se-kind';
+                kind.textContent = item.kind === 'key' ? '◆' : item.kind === 'named' ? '§' : '•';
+                kind.style.color = item.kind === 'key' ? 'var(--se-key)' : item.kind === 'named' ? 'var(--se-named)' : 'var(--se-enum)';
+                row.appendChild(kind);
+                if (popupCtx.key && catalog.keys[popupCtx.key] && catalog.keys[popupCtx.key].type === 'color' && isColor(item.text) && !/^(none|default)$/.test(item.text)) {
+                    var swatch = document.createElement('span');
+                    swatch.style.cssText = 'width:10px;height:10px;border:1px solid rgba(128,128,128,.6);background:' + item.text + ';';
+                    row.appendChild(swatch);
+                }
+                var name = document.createElement('span');
+                var at = prefix ? item.text.toLowerCase().indexOf(prefix.toLowerCase()) : -1;
+                if (at >= 0) {
+                    name.appendChild(document.createTextNode(item.text.substring(0, at)));
+                    var b = document.createElement('b');
+                    b.textContent = item.text.substring(at, at + prefix.length);
+                    name.appendChild(b);
+                    name.appendChild(document.createTextNode(item.text.substring(at + prefix.length)));
+                } else name.textContent = item.text;
+                row.appendChild(name);
+                if (item.detail || item.set) {
+                    var d = document.createElement('span');
+                    d.className = 'se-d';
+                    d.textContent = (item.set ? 'set · ' : '') + (item.detail || '');
+                    row.appendChild(d);
+                }
+                row.addEventListener('click', function () { popupIndex = i; acceptCompletion(); });
+                popup.appendChild(row);
+            });
+            var sel = popup.children[popupIndex];
+            if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: 'nearest' });
+        }
+
+        function placeCompletion() {
+            var marker = pre.querySelector('.se-caret');
+            if (!popup || !marker) return;
+            var r = marker.getBoundingClientRect();
+            var top = r.bottom + 2, leftPos = r.left - 18;
+            var h = popup.offsetHeight, w = popup.offsetWidth;
+            if (top + h > window.innerHeight - 4) top = Math.max(4, r.top - h - 2);
+            popup.style.left = Math.max(4, Math.min(leftPos, window.innerWidth - w - 4)) + 'px';
+            popup.style.top = top + 'px';
+        }
+
+        function acceptCompletion() {
+            var item = popupItems[popupIndex], ctx = popupCtx;
+            if (!item || !ctx) return;
+            var text = area.value;
+            closeCompletion();
+
+            if (ctx.kind === 'key') {
+                if (item.kind === 'named') {
+                    var hasSemi = text.charAt(ctx.to) === ';';
+                    replaceRange(ctx.from, ctx.to, item.text + (hasSemi ? '' : ';'), ctx.from + item.text.length + 1);
+                    return;
+                }
+                if (ctx.hasEq) {
+                    var eq = text.indexOf('=', ctx.to);
+                    replaceRange(ctx.from, ctx.to, item.text, eq + 1 + (item.text.length - (ctx.to - ctx.from)));
+                } else {
+                    replaceRange(ctx.from, ctx.to, item.text + '=', ctx.from + item.text.length + 1);
+                }
+                // straight on to the values, as browsers do for CSS
+                openCompletion(true);
+                return;
+            }
+
+            // a value: end the token if it is not ended yet
+            var after = text.substring(ctx.to);
+            var ended = /^[ \t]*;/.test(after);
+            var atLineEnd = /^[ \t]*(\n|$)/.test(after);
+            var insert = item.text + (ended ? '' : ';');
+            replaceRange(ctx.from, ctx.to, insert, ctx.from + insert.length + (ended ? after.indexOf(';') + 1 : 0));
+            if (!ended && atLineEnd && /^\s*$/.test(area.value.substring(area.selectionStart))) {
+                // the last token: open the next line, ready for a key
+                replaceRange(area.selectionStart, area.selectionStart, '\n' + currentIndent(ctx.from));
+            }
+        }
+
+        // ---- typing
+
+        function currentIndent(pos) {
+            var lineStart = area.value.lastIndexOf('\n', pos - 1) + 1;
+            return /^[ \t]*/.exec(area.value.substring(lineStart))[0];
+        }
+
+        /** How deep in [ ] / { } the caret is within its token. */
+        function bracketDepth(pos) {
+            var s = area.value.lastIndexOf(';', pos - 1) + 1, depth = 0;
+            for (var i = s; i < pos; i++) {
+                var c = area.value.charAt(i);
+                if (c === '[' || c === '{') depth++;
+                else if (c === ']' || c === '}') depth--;
+            }
+            return Math.max(0, depth);
+        }
+
+        area.addEventListener('keydown', function (e) {
+            var start = area.selectionStart, end = area.selectionEnd, text = area.value;
+
+            if (popup) {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'PageDown' || e.key === 'PageUp') {
+                    var step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : e.key === 'PageDown' ? 8 : -8;
+                    popupIndex = Math.max(0, Math.min(popupItems.length - 1, popupIndex + step));
+                    renderCompletion();
+                    paint();
+                    e.preventDefault();
+                    return;
+                }
+                if ((e.key === 'Enter' && !e.ctrlKey) || e.key === 'Tab' || (e.key === 'ArrowRight' && ghostText())) {
+                    acceptCompletion();
+                    e.preventDefault();
+                    return;
+                }
+                if (e.key === 'Escape') {
+                    closeCompletion();
+                    e.preventDefault();
+                    e.stopPropagation();
+                    return;
+                }
+            }
+
+            if (e.key === ' ' && e.ctrlKey) {
+                openCompletion(true);
+                e.preventDefault();
+                return;
+            }
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                apply(e.shiftKey);
+                e.preventDefault();
+                return;
+            }
+            if ((e.key === 's' || e.key === 'S') && (e.ctrlKey || e.metaKey)) {
+                apply(false);
+                e.preventDefault();
+                return;
+            }
+            if ((e.key === 'F' || e.key === 'f') && e.shiftKey && e.altKey) {
+                format();
+                e.preventDefault();
+                return;
+            }
+            if (e.key === 'Tab') {
+                if (e.shiftKey) {
+                    var ls = text.lastIndexOf('\n', start - 1) + 1;
+                    var lead = /^ {1,4}/.exec(text.substring(ls));
+                    if (lead) replaceRange(ls, ls + lead[0].length, '', Math.max(ls, start - lead[0].length));
+                } else replaceRange(start, end, SE_INDENT);
+                e.preventDefault();
+                return;
+            }
+            if (e.key === 'Enter' && !e.shiftKey && start === end) {
+                // keep the indent, one more inside [ ] / { }; the end of a token gets its ';'
+                var depth = bracketDepth(start);
+                var indent = currentIndent(start);
+                var before = text.substring(text.lastIndexOf('\n', start - 1) + 1, start);
+                var afterLine = text.substring(start).split('\n')[0];
+                var semi = '';
+                if (depth === 0 && /=\s*\S/.test(before) && !/;\s*$/.test(before) && !/\S/.test(afterLine) && !/[\[{,]\s*$/.test(before)) semi = ';';
+                if (depth > 0 && /[\[{]\s*$/.test(before)) indent += SE_INDENT;
+                if (depth === 0 && semi === '' && /^\s*$/.test(before)) indent = '';
+                replaceRange(start, end, semi + '\n' + indent);
+                e.preventDefault();
+                return;
+            }
+            if (e.key === ';' && start === end && bracketDepth(start) === 0) {
+                // like a browser's CSS editor: ';' at the end of a line ends the token and starts the next one
+                var rest = text.substring(start).split('\n')[0];
+                var lineBefore = text.substring(text.lastIndexOf('\n', start - 1) + 1, start);
+                if (!/\S/.test(rest) && /\S/.test(lineBefore)) {
+                    replaceRange(start, end, ';\n' + currentIndent(start));
+                    e.preventDefault();
+                    return;
+                }
+            }
+            if ((e.key === ']' || e.key === '}') && start === end) {
+                var ls2 = text.lastIndexOf('\n', start - 1) + 1;
+                if (/^[ \t]+$/.test(text.substring(ls2, start)) && text.substring(ls2, start).length >= SE_INDENT.length) {
+                    replaceRange(start - SE_INDENT.length, start, e.key);
+                    e.preventDefault();
+                }
+            }
+        });
+
+        var lastInput = '';
+        area.addEventListener('input', function (e) {
+            lastInput = e.inputType || '';
+            refresh();
+            var typed = e.data || '';
+            if (lastInput === 'insertText' && /[\w.\-=#]/.test(typed)) openCompletion(false);
+            else if (lastInput === 'deleteContentBackward' && popup) openCompletion(false);
+            else if (popup) closeCompletion();
+        });
+        area.addEventListener('scroll', function () {
+            pre.scrollTop = area.scrollTop;
+            if (popup) placeCompletion();
+        });
+        area.addEventListener('click', function () { if (popup) closeCompletion(); showTokenInfo(); paint(); });
+        area.addEventListener('keyup', function (e) {
+            if (/^(Arrow|Home|End|Page)/.test(e.key) && !popup) { showTokenInfo(); paint(); }
+        });
+        area.addEventListener('blur', function () { setTimeout(function () { if (document.activeElement !== area) closeCompletion(); }, 120); });
+
+        // ---- apply
+
+        function apply(force) {
+            refresh();
+            var errors = problems.filter(function (p) { return p.level === 'error'; });
+            if (errors.length && !force) {
+                status.textContent = 'Fix the ' + (errors.length > 1 ? errors.length + ' errors' : 'error') + ' first (Shift+Apply applies anyway).';
+                status.style.color = '#e53935';
+                setSelection(errors[0].start, errors[0].end);
+                return;
+            }
+
+            var style = serializeTokens(tokens);
+            ui.hideDialog();
+            if (cells.length === 1 && style === serializeTokens(parseStyleText(original))) return;
+
+            // like draw.io's own Edit Style: inside an arrange, so connection points and auto-routing follow the new style
+            var arranging = typeof graph.beginArrange === 'function';
+            var arrange = arranging ? graph.beginArrange() : null;
+            if (!arranging) model.beginUpdate();
+            try {
+                graph.setCellStyle(style, cells);
+            } finally {
+                if (arranging) graph.endArrange(arrange);
+                else model.endUpdate();
+            }
+        }
+
+        function close() {
+            clearTimeout(previewTimer);
+            if (popup) popup.remove();
+            popup = null;
+            if (resizeObserver) resizeObserver.disconnect();
+            if (preview) preview.destroy();
+            preview = null;
+        }
+
+        // ---- show
+
+        var w = Math.max(760, Math.min(1080, window.innerWidth - 120));
+        var h = Math.max(460, Math.min(660, window.innerHeight - 140));
+        ui.showDialog(root, w, h, true, true, close, true, null, new window.mxRectangle(0, 0, 760, 460));
+
+        area.value = formatStyleText(original);
+        preview = guard('styleEditor.preview', function () { return createStylePreview(ui, cell, previewArea); }) || null;
+        if (!preview) previewArea.textContent = 'The preview is not available.';
+        refresh();
+        updatePreview();
+        setSelection(area.value.length);
+        paint();
+
+        var resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(function () {
+            clearTimeout(previewTimer);
+            previewTimer = setTimeout(updatePreview, 80);
+        }) : null;
+        if (resizeObserver) resizeObserver.observe(previewArea);
+    }
+
+    function installStyleEditor(ui) {
+        if (options.styleEditor === false) return;
+        var action = ui.actions.get('editStyle');
+        if (!action) throw new Error('The editStyle action was not found');
+
+        // the key binding (Ctrl+E) and the menus hold on to the action object, so its function is what is replaced
+        var stock = action.funct;
+        action.funct = function () {
+            var done = guard('styleEditor', function () { showStyleEditor(ui); return true; });
+            if (!done) stock.apply(this, arguments);
+        };
+    }
+
+    // ---- the Silo style panels ---------------------------------------------------------------------------------------
+    //
+    // The Format panel's Style tab, rebuilt as a stack of cards. Each card has a rail on its left with its name (turned);
+    // clicking the rail folds the card.
+    //   Slots       ten style slots, 1..9 and 0, kept in localStorage. Ctrl+# paints the selection with a slot,
+    //               Ctrl+Shift+# stores the selection's style in it, Alt+Shift+# makes it the style of new cells, Ctrl+Alt+#
+    //               clears it. Holding the modifiers shows a heads-up display of the slots for that mode. A slot holds a
+    //               node, an edge and / or a label style. What Ctrl+Shift+# stores depends on the selection:
+    //                 nothing                              the default node style
+    //                 one kind (or several styled alike)   that style
+    //                 one kind, several styles             the tokens they share (none shared: the default node style)
+    //                 several kinds                        a 3-way slot: a style per kind
+    //   Swatches    tabs: Fills (Alt+F), Styles (Alt+Y, draw.io's color schemes), Palette (Alt+L), Patterns (Alt+T) and
+    //               History (Alt+H, the styles cells were given recently). Alt+1..8 are the quick fills.
+    //   Selection   a live preview of the selection; drag the rulers' grips to resize, the arrows nudge it.
+    //   Flags, Label, Layout   one-click toggles for the common keys.
+    //   draw.io     draw.io's own Style tab, folded, so nothing is lost.
+    // The Arrange tab gets the Toolbox (text, lines, transform, layout, view, shapes to drag, the slots as presets).
+    //
+    // Drag and drop: swatches, colors, history tiles and slots drag onto a cell on the canvas (applied to it, or to the whole
+    // selection when dropped on a selected cell; on empty canvas a new node in that style is made), onto a slot (stored),
+    // and slots onto each other (swapped) or onto the bin (cleared).
+    //
+    // draw.io internals used (VERIFY on a version change): StyleFormatPanel / ArrangePanel / DiagramStylePanel
+    // .prototype.init (wrapped), panel.listeners (destroyed with the panel), StyleFormatPanel.prototype.defaultColorSchemes,
+    // ColorDialog.prototype.presetColors, Editor.fillStyles / roughFillStyles, Editor.isDarkMode, ui.getSelectionState(),
+    // ui.dialogs, graph.currentVertexStyle / currentEdgeStyle, graph.getCellAt, graph.toggleCellStyleFlags,
+    // graph.toggleCellStyles, graph.turnShapes, graph.moveCells, ui.sidebar.createVertexTemplate, mxCellHighlight,
+    // mxStyleChange, and the actions named in the toolbox.
+
+    var SP_VIEW_KEY = 'silo.stylePanel.view';
+    var SP_SLOTS_KEY = 'silo.stylePanel.slots';
+    var SP_HISTORY_KEY = 'silo.stylePanel.history';
+    var SP_COLORS_KEY = 'silo.stylePanel.colors';
+    var SP_MIME = 'application/x-silo-style';
+    var SP_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+    var SP_TABS = [
+        { id: 'fills', label: 'Fills', key: 'F' }, { id: 'styles', label: 'Styles', key: 'Y' },
+        { id: 'palette', label: 'Palette', key: 'L' }, { id: 'patterns', label: 'Patterns', key: 'T' },
+        { id: 'history', label: 'History', key: 'H' }
+    ];
+    var SP_QUICK_FILLS = ['#ffffff', '#eeeeee', '#f9f7ed', '#ffcc99', '#cce5ff', '#ffff88', '#cdeb8b', '#ffcccc'];
+    // what a slot's style does not take away from a cell it paints: where its connectors attach, its rotation
+    var SP_KEEP = ['entryX', 'entryY', 'entryDx', 'entryDy', 'entryPerimeter', 'exitX', 'exitY', 'exitDx', 'exitDy', 'exitPerimeter', 'rotation'];
+    // keys of a swatch that mean nothing on a connector
+    var SP_FILL_KEYS = ['fillColor', 'gradientColor', 'gradientDirection', 'fillStyle', 'fillOpacity'];
+    var SP_KIND_LETTER = { node: 'N', edge: 'E', label: 'L' };
+
+    var spView = (function () {
+        var v = { tab: 'styles', selTab: 'selection', pages: {}, folded: {}, nativeOpen: false, lastFill: null, lastSlot: null };
+        var kept = readStored(SP_VIEW_KEY, {});
+        for (var k in v) if (kept[k] !== undefined && kept[k] !== null) v[k] = kept[k];
+        return v;
+    })();
+    function spSaveView() { writeStored(SP_VIEW_KEY, spView); }
+
+    var spSlots = (function () {
+        var kept = readStored(SP_SLOTS_KEY, null);
+        return kept && kept.items ? kept : { items: {}, defaultSlot: null };
+    })();
+    function spSaveSlots() { writeStored(SP_SLOTS_KEY, spSlots); }
+
+    var spHistory = readStored(SP_HISTORY_KEY, []);
+    var spColors = readStored(SP_COLORS_KEY, []);
+    var spDrag = null;          // the payload being dragged: { t: 'slot' | 'patch' | 'color' | 'style', ... }
+    var spCurrentUi = null;
+
+    var SP_CSS =
+        '.sp-root{font:11px Helvetica,Arial,sans-serif;padding:6px 4px 12px;user-select:none;-webkit-user-select:none;white-space:normal;}' +
+        '.sp-root *{box-sizing:border-box;}' +
+        '.sp-card{display:flex;margin:10px 8px 0;border:1.5px solid rgba(128,128,128,.6);border-radius:8px;overflow:hidden;transition:box-shadow .2s;}' +
+        '.sp-card:hover{box-shadow:0 2px 10px rgba(0,0,0,.14);}' +
+        '.sp-rail{flex:0 0 24px;display:flex;flex-direction:column;align-items:center;gap:5px;padding:7px 0;background:rgba(128,128,128,.14);' +
+            'border-right:1.5px solid rgba(128,128,128,.45);cursor:pointer;transition:background .15s;}' +
+        '.sp-rail:hover{background:rgba(63,183,240,.22);}' +
+        '.sp-rail.sp-ink-rail{background:#2b2b31;color:#fff;}' +
+        '.sp-rail-label{writing-mode:vertical-rl;transform:rotate(180deg);font-weight:bold;font-style:italic;font-size:11px;white-space:nowrap;margin-top:auto;}' +
+        '.sp-rail-chip{width:12px;height:12px;border-radius:3px;border:1px solid rgba(0,0,0,.35);flex:0 0 auto;transition:background .3s;}' +
+        '.sp-body{flex:1 1 auto;min-width:0;padding:9px 10px 10px;}' +
+        '.sp-body.sp-flush{padding:0;}' +
+        '.sp-folded-line{opacity:.55;font-style:italic;padding:1px 2px;cursor:pointer;}' +
+        '.sp-body.sp-compact{padding:7px 10px;font-size:10.5px;}' +
+        '.sp-cchecks{display:grid;grid-template-rows:repeat(5,auto);grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:3px 10px;}' +
+        '.sp-indent{padding-left:14px;}' +
+        '.sp-compact .sp-slots{grid-template-columns:repeat(10,1fr);gap:3px;}' +
+        '.sp-compact .sp-slot{height:20px;}' +
+        '.sp-compact .sp-slot-face{width:16px;height:16px;font-size:9px;}' +
+        '.sp-compact .sp-peek{display:none;}' +
+        '.sp-compact .sp-tools{grid-template-columns:repeat(7,1fr);}' +
+        '.sp-sel-line{display:flex;gap:8px;align-items:center;white-space:nowrap;overflow:hidden;}' +
+        '.sp-sel-line b{overflow:hidden;text-overflow:ellipsis;}' +
+        '.sp-sel-line span{margin-left:auto;opacity:.7;font-variant-numeric:tabular-nums;}' +
+        '.sp-ico{display:inline-flex;align-items:center;justify-content:center;line-height:0;pointer-events:none;}' +
+        '.sp-tabs{position:relative;display:flex;background:rgba(128,128,128,.12);border-bottom:1.5px solid rgba(128,128,128,.55);}' +
+        '.sp-ink{position:absolute;left:0;top:0;bottom:0;width:20%;background:#3fb7f0;box-shadow:inset 0 -3px 0 #1d9bd6;transition:transform .3s cubic-bezier(.3,1.35,.5,1);}' +
+        '.sp-tab{position:relative;flex:1 1 0;min-width:0;text-align:center;padding:3px 0 2px;cursor:pointer;line-height:1.15;opacity:.7;transition:opacity .15s,color .2s;}' +
+        '.sp-tab:hover{opacity:1;}' +
+        '.sp-tab b{display:block;font-size:9.5px;overflow:hidden;text-overflow:ellipsis;}' +
+        '.sp-tab small{font-size:9px;opacity:.8;}' +
+        '.sp-tab.sp-on{opacity:1;color:#fff;}' +
+        '.sp-pane{padding:9px 10px 9px 6px;min-height:58px;}' +
+        '@keyframes sp-in{from{opacity:0;transform:translateY(5px);}to{opacity:1;transform:none;}}' +
+        '.sp-in{animation:sp-in .22s ease-out;}' +
+        '.sp-paged{display:flex;gap:4px;align-items:stretch;}' +
+        '.sp-dots{flex:0 0 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;}' +
+        '.sp-dot{width:5px;height:5px;border-radius:50%;background:rgba(128,128,128,.55);cursor:pointer;transition:transform .15s,background .15s;}' +
+        '.sp-dot:hover{transform:scale(1.6);}' +
+        '.sp-dot.sp-on{background:currentColor;transform:scale(1.4);}' +
+        '.sp-grid{flex:1 1 auto;display:grid;gap:4px;min-width:0;align-content:start;}' +
+        '.sp-tile{position:relative;height:20px;border:1.5px solid rgba(128,128,128,.7);border-radius:3px;display:flex;align-items:center;justify-content:center;' +
+            'font-size:10.5px;font-weight:600;cursor:grab;transition:transform .12s,box-shadow .12s;overflow:hidden;}' +
+        '.sp-tile:hover{transform:translateY(-2px) scale(1.1);box-shadow:0 3px 8px rgba(0,0,0,.3);z-index:2;}' +
+        '.sp-tile svg{position:absolute;left:0;top:0;width:100%;height:100%;}' +
+        '.sp-tile b{position:relative;}' +
+        '.sp-checker{background-image:linear-gradient(45deg,rgba(128,128,128,.35) 25%,transparent 25%,transparent 75%,rgba(128,128,128,.35) 75%),' +
+            'linear-gradient(45deg,rgba(128,128,128,.35) 25%,transparent 25%,transparent 75%,rgba(128,128,128,.35) 75%);background-size:8px 8px;background-position:0 0,4px 4px;}' +
+        '.sp-color{height:13px;border-radius:2px;cursor:grab;transition:transform .1s,box-shadow .1s;border:1px solid rgba(0,0,0,.15);position:relative;}' +
+        '.sp-color:hover{transform:scale(1.5);box-shadow:0 2px 6px rgba(0,0,0,.4);z-index:2;}' +
+        '@keyframes sp-pop{0%{transform:scale(1);}35%{transform:scale(1.3);}100%{transform:scale(1);}}' +
+        '.sp-pop{animation:sp-pop .38s cubic-bezier(.3,1.6,.5,1);}' +
+        '@keyframes sp-shake{0%,100%{transform:none;}25%{transform:translateX(-3px);}75%{transform:translateX(3px);}}' +
+        '.sp-shake{animation:sp-shake .25s ease-in-out 2;}' +
+        '.sp-row{display:flex;align-items:center;gap:6px;margin:5px 0;flex-wrap:wrap;}' +
+        '.sp-root select.sp-select{position:static;height:22px;font-size:11px;border:1.5px solid rgba(128,128,128,.7);border-radius:5px;padding:0 2px;background:transparent;color:inherit;max-width:100%;width:auto;margin:0;}' +
+        '.sp-root select.sp-select option{color:#000;}' +
+        '.sp-swatch{position:relative;display:inline-flex;align-items:center;justify-content:center;width:36px;height:22px;border:1.5px solid rgba(128,128,128,.85);' +
+            'border-radius:5px;font-weight:bold;font-size:11px;cursor:pointer;overflow:hidden;transition:transform .12s;}' +
+        '.sp-swatch:hover{transform:scale(1.08);}' +
+        '.sp-swatch input{position:absolute;left:0;top:0;opacity:0;cursor:pointer;width:100%;height:100%;padding:0;margin:0;border:0;}' +
+        '.sp-swatch span{color:#000;text-shadow:0 0 2px #fff,0 0 3px #fff;pointer-events:none;}' +
+        '.sp-hint{opacity:.65;font-size:10px;margin:6px 0 0;line-height:1.35;}' +
+        '.sp-msg{font-weight:bold;font-size:11.5px;margin:1px 0 4px;}' +
+        '.sp-btn{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px;border:1.5px solid rgba(128,128,128,.6);border-radius:6px;' +
+            'background:rgba(128,128,128,.08);color:inherit;cursor:pointer;font-size:10.5px;transition:background .12s,transform .12s;}' +
+        '.sp-btn:hover{background:rgba(63,183,240,.22);}' +
+        '.sp-btn:active{transform:scale(.95);}' +
+        '.sp-root input.sp-range{position:static;flex:1 1 60px;min-width:50px;margin:0;accent-color:#3fb7f0;}' +
+        '.sp-root input.sp-text{position:static;flex:1 1 auto;min-width:0;height:20px;font-size:11px;margin:0;padding:0 4px;text-align:left;' +
+            'border:1px solid rgba(128,128,128,.5);border-radius:4px;background:transparent;color:inherit;}' +
+        '.sp-addbar{display:flex;align-items:center;gap:4px;margin-top:5px;padding:2px 4px;border-radius:5px;' +
+            'background:linear-gradient(90deg,rgba(63,183,240,.2),rgba(122,79,214,.15));font-style:italic;}' +
+        '.sp-slotwrap{display:flex;gap:6px;align-items:center;}' +
+        '.sp-slots{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;flex:1 1 auto;min-width:0;}' +
+        '.sp-slot{position:relative;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;cursor:pointer;' +
+            'transition:transform .15s,box-shadow .15s,background .15s;background:rgba(128,128,128,.1);}' +
+        '.sp-slot:hover{transform:translateY(-2px);box-shadow:0 3px 8px rgba(0,0,0,.25);}' +
+        '.sp-slot-face{width:22px;height:22px;border-radius:50%;border:1.8px solid currentColor;display:flex;align-items:center;justify-content:center;' +
+            'font-weight:bold;font-size:11px;pointer-events:none;}' +
+        '.sp-slot.sp-empty .sp-slot-face{border-style:dashed;opacity:.45;background:transparent!important;}' +
+        '.sp-slot.sp-default{box-shadow:0 0 0 2px #e53935;}' +
+        '.sp-slot.sp-last{background:rgba(63,183,240,.28);}' +
+        '.sp-badges{position:absolute;right:1px;bottom:1px;display:flex;gap:1px;pointer-events:none;}' +
+        '.sp-badge{font:bold 7px/9px Arial;width:9px;height:9px;text-align:center;border-radius:2px;background:#7a4fd6;color:#fff;}' +
+        '.sp-badge.sp-k-edge{background:#d6455b;}.sp-badge.sp-k-label{background:#c99700;}' +
+        '.sp-mode-store .sp-slot.sp-empty{background:repeating-linear-gradient(-45deg,rgba(92,184,92,.35) 0 4px,transparent 4px 8px);}' +
+        '.sp-mode-clear .sp-slot.sp-empty{opacity:.3;}' +
+        '.sp-mode-clear .sp-slot:not(.sp-empty){box-shadow:inset 0 0 0 1.5px #e53935;}' +
+        '.sp-mode-default .sp-slot:not(.sp-empty){box-shadow:inset 0 0 0 1.5px #6c8ebf;}' +
+        '.sp-over{outline:2px dashed #7a4fd6!important;outline-offset:1px;transform:scale(1.14)!important;}' +
+        '.sp-dragging{opacity:.4;}' +
+        '.sp-peek{flex:0 0 56px;height:58px;position:relative;}' +
+        '.sp-peek-node{position:absolute;left:12px;top:2px;width:40px;height:18px;border:1.5px solid;border-radius:3px;font:bold 9px/15px Arial;text-align:center;}' +
+        '.sp-peek-label{position:absolute;left:0;top:24px;font:italic bold 9px Arial;}' +
+        '.sp-peek svg{position:absolute;left:0;top:0;overflow:visible;}' +
+        '.sp-bin{display:none;align-items:center;justify-content:center;gap:4px;margin-top:5px;height:24px;border:1.5px dashed #e53935;border-radius:6px;color:#e53935;' +
+            'font-weight:bold;transition:background .12s,transform .12s;}' +
+        'body.sp-drag-on .sp-bin{display:flex;animation:sp-in .2s ease-out;}' +
+        '.sp-bin.sp-over{background:rgba(229,57,53,.18);outline:none!important;}' +
+        '.sp-hud{position:fixed;z-index:2147483002;transform:translateX(-50%);padding:7px 10px 9px;border-radius:12px;background:rgba(28,28,34,.94);color:#f2f2f2;' +
+            'box-shadow:0 10px 30px rgba(0,0,0,.35);border-top:3px solid #3fb7f0;animation:sp-hud .2s cubic-bezier(.3,1.4,.5,1);width:300px;pointer-events:none;' +
+            'font:11px Helvetica,Arial,sans-serif;}' +
+        '@keyframes sp-hud{from{opacity:0;transform:translate(-50%,10px) scale(.96);}to{opacity:1;transform:translate(-50%,0);}}' +
+        '.sp-hud-title{font-weight:bold;margin-bottom:6px;display:flex;align-items:center;gap:6px;}' +
+        '.sp-hud-title i{margin-left:auto;font-weight:normal;opacity:.7;}' +
+        '.sp-hud .sp-slot{background:rgba(255,255,255,.08);height:30px;}' +
+        '.sp-toast{position:fixed;z-index:2147483003;transform:translateX(-50%);padding:5px 12px;border-radius:14px;font:bold 11px Helvetica,Arial,sans-serif;color:#fff;' +
+            'background:rgba(28,28,34,.92);box-shadow:0 6px 18px rgba(0,0,0,.3);animation:sp-hud .2s ease-out;transition:opacity .35s,transform .35s;pointer-events:none;white-space:nowrap;}' +
+        '.sp-toast.sp-t-store{background:#2e7d32;}.sp-toast.sp-t-warn{background:#b26a00;}.sp-toast.sp-t-clear{background:#c62828;}.sp-toast.sp-t-default{background:#3d5f99;}' +
+        '.sp-toast.sp-out{opacity:0;transform:translate(-50%,-8px);}' +
+        '.sp-ghost{position:fixed;left:-1000px;top:-1000px;display:flex;align-items:center;gap:6px;padding:4px 9px 4px 4px;border-radius:14px;background:#1c1c22;color:#fff;' +
+            'font:bold 11px Helvetica,Arial,sans-serif;}' +
+        '.sp-ghost i{width:20px;height:20px;border-radius:50%;border:2px solid #fff;display:inline-block;}' +
+        '.sp-checks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 8px;}' +
+        '.sp-checks.sp-two{grid-template-columns:repeat(2,minmax(0,1fr));}' +
+        '.sp-check{display:flex;align-items:center;gap:3px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
+        '.sp-root .sp-check input{position:static;margin:0;width:auto;height:auto;accent-color:#3fb7f0;flex:0 0 auto;}' +
+        '.sp-h{font-weight:bold;font-size:11.5px;margin:10px 0 5px;display:flex;align-items:center;gap:6px;}' +
+        '.sp-h:first-child{margin-top:0;}' +
+        '.sp-h small{margin-left:auto;font-weight:normal;opacity:.55;}' +
+        '.sp-flags{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;}' +
+        '.sp-flag{display:flex;flex-direction:column;align-items:center;gap:1px;padding:3px 0 2px;border-radius:6px;border:1.5px solid transparent;cursor:pointer;' +
+            'font-size:9px;line-height:1.1;text-align:center;transition:background .12s,transform .12s;}' +
+        '.sp-flag:hover{background:rgba(128,128,128,.15);}' +
+        '.sp-flag:active{transform:scale(.92);}' +
+        '.sp-flag.sp-on{border-color:#3fb7f0;background:rgba(63,183,240,.2);}' +
+        '.sp-aligns{display:flex;gap:14px;align-items:flex-start;}' +
+        '.sp-align{display:grid;grid-template-columns:repeat(3,13px);gap:3px;margin-top:2px;}' +
+        '.sp-align i{width:12px;height:12px;border-radius:50%;border:1.5px solid currentColor;opacity:.5;cursor:pointer;transition:transform .12s,opacity .12s;}' +
+        '.sp-align i:hover{transform:scale(1.3);opacity:1;}' +
+        '.sp-align i.sp-on{background:currentColor;opacity:1;}' +
+        '.sp-layout{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-start;}' +
+        '.sp-stage{position:relative;flex:0 0 186px;height:156px;}' +
+        '.sp-shot{position:absolute;left:16px;top:20px;width:124px;height:106px;border:1.5px solid rgba(100,150,180,.5);border-radius:8px;' +
+            'background:rgba(128,128,128,.05);overflow:hidden;transform-origin:left top;}' +
+        '.sp-shot>.sp-host{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:1;}' +
+        '.sp-shot>.sp-overlay{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2;}' +
+        '.sp-nudge{position:absolute;z-index:0;width:22px;height:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;opacity:.2;' +
+            'color:#5a8fb0;border-radius:50%;transition:opacity .12s,transform .12s,background .12s;}' +
+        '.sp-nudge:hover{opacity:.9;transform:scale(1.2);background:rgba(63,183,240,.2);}' +
+        '.sp-ruler{position:absolute;display:flex;align-items:center;font-size:10px;}' +
+        '.sp-rmid{position:relative;flex:1 1 auto;display:flex;align-items:center;align-self:stretch;}' +
+        '.sp-rmid i{flex:1 1 auto;border-top:1.5px solid;opacity:.7;}' +
+        '.sp-rmid span{padding:0 3px;white-space:nowrap;font-variant-numeric:tabular-nums;}' +
+        '.sp-ruler.sp-rw{left:-6px;top:130px;width:168px;height:16px;}' +
+        '.sp-ruler .sp-num{line-height:12px;height:12px;}' +
+        '.sp-rw .sp-num{margin:0 4px;}.sp-rh .sp-num{margin:4px 0;}' +
+        '.sp-rw .sp-rmid{border-left:1.5px solid;border-right:1.5px solid;margin:2px 0;}' +
+        '.sp-ruler.sp-rh{left:154px;top:0;width:30px;height:146px;flex-direction:column;}' +
+        '.sp-rh .sp-rmid{flex-direction:column;border-top:1.5px solid;border-bottom:1.5px solid;margin:0 9px;}' +
+        '.sp-rh .sp-rmid i{border-top:0;border-left:1.5px solid;}' +
+        '.sp-rh .sp-rmid span{writing-mode:vertical-rl;transform:rotate(180deg);padding:3px 0;}' +
+        '.sp-grip{position:absolute;width:11px;height:11px;border-radius:50%;background:#3fb7f0;box-shadow:0 0 0 3px rgba(63,183,240,.3);transition:transform .12s;touch-action:none;}' +
+        '.sp-grip:hover,.sp-grip.sp-live{transform:scale(1.4);}' +
+        '.sp-rw .sp-grip{right:-6px;top:50%;margin-top:-5.5px;cursor:ew-resize;}' +
+        '.sp-rh .sp-grip{bottom:-6px;left:50%;margin-left:-5.5px;cursor:ns-resize;}' +
+        '.sp-num{display:inline-block;min-width:14px;padding:0 2px;border-radius:3px;text-align:center;font-variant-numeric:tabular-nums;touch-action:none;' +
+            'transition:background .12s,color .12s;}' +
+        '.sp-num:hover{background:rgba(63,183,240,.22);}' +
+        '.sp-num.sp-live{background:#3fb7f0;color:#fff;}' +
+        '.sp-root .sp-num input.sp-text{width:40px;flex:none;height:18px;}' +
+        '.sp-info{flex:1 1 150px;min-width:150px;line-height:1.6;}' +
+        '.sp-info-title{font-weight:bold;font-size:12.5px;margin-bottom:1px;}' +
+        '.sp-line{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
+        '.sp-line .sp-k{display:inline-block;min-width:56px;opacity:.75;}' +
+        '.sp-line:first-of-type .sp-k{padding-left:10px;min-width:46px;}' +
+        '.sp-sides{display:inline-flex;gap:5px;}' +
+        '.sp-side{display:inline-flex;align-items:center;}' +
+        '.sp-side i{font-style:normal;font-size:9px;opacity:.8;}' +
+        '.sp-dim{opacity:.55;}' +
+        '.sp-link{color:#1d9bd6;cursor:pointer;text-decoration:underline dotted;}' +
+        '.sp-overlays{grid-template-columns:repeat(4,32px);margin-top:8px;}' +
+        '.sp-overlays .sp-tool{height:32px;border-radius:8px;}' +        '.sp-code{font:10.5px/1.4 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;word-break:break-all;max-height:130px;overflow:auto;padding:4px;border-radius:4px;' +
+            'background:rgba(128,128,128,.1);user-select:text;-webkit-user-select:text;}' +
+        '.sp-tools{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;}' +
+        '.sp-tool{height:26px;border:1.3px solid rgba(128,128,128,.65);border-radius:6px;background:rgba(128,128,128,.07);color:inherit;display:flex;align-items:center;' +
+            'justify-content:center;cursor:pointer;padding:0;margin:0;box-shadow:0 1.5px 0 rgba(0,0,0,.18);transition:transform .1s,background .12s,box-shadow .1s;}' +
+        '.sp-tool:hover{background:rgba(63,183,240,.2);transform:translateY(-1px);}' +
+        '.sp-tool:active{transform:translateY(1px);box-shadow:none;}' +
+        '.sp-tool.sp-on{background:rgba(63,183,240,.32);border-color:#3fb7f0;}' +
+        '.sp-tool:disabled{opacity:.3;cursor:default;transform:none;}' +
+        '.sp-shapes{display:flex;flex-wrap:wrap;gap:5px;}' +
+        '.sp-shapes>a{border-radius:6px;border:1.3px solid rgba(128,128,128,.45)!important;transition:transform .12s,box-shadow .12s;}' +
+        '.sp-shapes>a:hover{transform:scale(1.12);box-shadow:0 3px 8px rgba(0,0,0,.25);}' +
+        '.sp-native-body>div{border-left:0!important;}';
+
+    function installStylePanelCss() {
+        if (document.getElementById('silo-style-panel-css')) return;
+        var tag = document.createElement('style');
+        tag.id = 'silo-style-panel-css';
+        tag.textContent = SP_CSS;
+        document.head.appendChild(tag);
+    }
+
+    // icons drawn in one line style (24x24, currentColor, so they follow dark mode): a path, layers of paths, or text
+    var SP_ICONS = {
+        bold: { text: 'B', bold: true, size: 15 }, italic: 'M19 4h-9M14 20H5M15 4L9 20', underline: 'M6 4v6a6 6 0 0 0 12 0V4M4 21h16',
+        strike: 'M16 5H9.5a3.5 3.5 0 0 0-1.5 6.7M14 13a3.5 3.5 0 0 1-1.5 6H6M3 12h18', sup: { text: 'X¹', size: 13 }, sub: { text: 'X₁', size: 13 },
+        code: 'M16 18l6-6-6-6M8 6l-6 6 6 6', h1: { text: 'H1' }, h2: { text: 'H2' }, h3: { text: 'H3' }, h4: { text: 'H4' },
+        fontDown: { text: 'A−', size: 12 }, fontUp: { text: 'A+', size: 13 },
+        alignL: 'M3 6h18M3 12h12M3 18h16', alignC: 'M3 6h18M6 12h12M4 18h16', alignR: 'M3 6h18M9 12h12M5 18h16', justify: 'M3 6h18M3 12h18M3 18h18',
+        wrap: 'M3 6h18M3 12h14a3 3 0 0 1 0 6h-4M15 16l-2 2 2 2M3 18h6', clear: ['M4 7V4h16v3M9 20h6M12 4v16', { d: 'M3 3l18 18', w: 2.2 }],
+        straight: 'M4 20L20 4', ortho: 'M4 20h8V4h8', curved: 'M4 20C4 8 20 16 20 4', elbowH: 'M3 18h9V6h9', elbowV: 'M6 3v9h12v9', entity: 'M3 6h6v12h6V6h6',
+        solid: { d: 'M3 12h18', w: 2.6 }, dashed: { d: 'M3 12h18', w: 2.6, dash: '5 3' }, dotted: { d: 'M3 12h18', w: 2.6, dash: '1 3.5' },
+        w1: { d: 'M3 12h18', w: 1 }, w2: { d: 'M3 12h18', w: 2.6 }, w4: { d: 'M3 12h18', w: 5 },
+        arrNone: 'M3 12h18', arrEnd: 'M3 12h17M14 6l6 6-6 6', arrBoth: 'M4 12h16M15 6l6 6-6 6M9 6l-6 6 6 6',
+        waypoints: ['M4 20l6-8 4 4 6-12', { d: 'M10 12m-1.6 0a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0M14 16m-1.6 0a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0', fill: true }],
+        group: [{ d: 'M2 2h20v20H2z', dash: '3 2.5' }, 'M6 6h6v6H6zM12 12h6v6h-6z'], ungroup: ['M3 3h8v8H3zM13 13h8v8h-8z', { d: 'M15 3h6v6M3 15v6h6', dash: '2 2' }],
+        flipH: ['M12 3v18', { d: 'M9 7L3 12l6 5z' }, { d: 'M15 7l6 5-6 5z', fill: true }], flipV: ['M3 12h18', { d: 'M7 9l5-6 5 6z' }, { d: 'M7 15l5 6 5-6z', fill: true }],
+        turn: 'M20 12a8 8 0 1 1-2.3-5.7L20 8.5M20 3v5.5h-5.5', front: [{ d: 'M10 10h11v11H10z', o: 0.6 }, { d: 'M3 3h11v11H3z', fill: true }],
+        back: [{ d: 'M10 10h11v11H10z', fill: true, o: 0.75 }, 'M3 3h11v11H3z'], dup: 'M8 8h12v12H8zM4 16V4h12', lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
+        autosize: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5M9 9h6v6H9z',
+        alL: 'M4 3v18M8 6h12v4H8zM8 14h7v4H8z', alC: 'M12 3v18M6 6h12v4H6zM8.5 14h7v4h-7z', alR: 'M20 3v18M4 6h12v4H4zM9 14h7v4H9z',
+        alT: 'M3 4h18M6 8h4v12H6zM14 8h4v7h-4z', alM: 'M3 12h18M6 6h4v12H6zM14 8.5h4v7h-4z', alB: 'M3 20h18M6 4h4v12H6zM14 9h4v7h-4z',
+        distH: 'M4 3v18M20 3v18M9.5 8h5v8h-5z', distV: 'M3 4h18M3 20h18M8 9.5h8v5H8z',
+        zoomIn: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5M11 8v6M8 11h6', zoomOut: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5M8 11h6',
+        fit: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M9 9h6v6H9z', actual: { text: '1:1', size: 10 }, grid: 'M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18',
+        outline: 'M3 5h18v14H3zM12 10h6v6h-6z', layers: 'M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5', page: 'M6 3h9l4 4v14H6zM14 3v5h5',
+        noLine: ['M4 20l3-1 10-10-2-2L5 17z', { d: 'M2 2l20 20', w: 2.2 }], noLabel: ['M5 5h14M12 5v14', { d: 'M2 2l20 20', w: 2.2 }],
+        noFill: ['M5 12l7-7 7 7-7 7z', { d: 'M2 2l20 20', w: 2.2 }], rounded: 'M4 20V11a7 7 0 0 1 7-7h9',
+        dashBox: { d: 'M4 4h16v16H4z', dash: '3.5 2.5' }, shadow: [{ d: 'M8 8h13v13H8z', fill: true, o: 0.45 }, 'M3 3h13v13H3z'],
+        sketch: 'M3 17c3-6 5 4 8-2s5 4 8-2M4 8c2.5-1 5 1 8 0s5-1 8 0', glass: 'M4 4h16v16H4zM4 10c5-3 11-3 16 0',
+        spacingBox: ['M4 20V8a4 4 0 0 1 4-4h12', { d: 'M20 8v12H8', dash: '1.5 3' }],
+        stackLines: { d: 'M4 6h16M4 12h16M4 18h16', w: 2.8 },
+        dice: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z',
+            { d: 'M8 8m-1.3 0a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0M16 8m-1.3 0a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0M12 12m-1.3 0a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0' +
+                'M8 16m-1.3 0a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0M16 16m-1.3 0a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0', fill: true }],
+        up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', left: 'M19 12H5M11 6l-6 6 6 6', right: 'M5 12h14M13 6l6 6-6 6',
+        trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', chevD: 'M6 9l6 6 6-6', chevR: 'M9 6l6 6-6 6',
+        edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4', copy: 'M8 8h12v12H8zM4 16V4h12', star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z',
+        bucket: ['M5 12l7-7 7 7-7 7z', { d: 'M19 15c0 2-1.2 3-1.2 4a1.2 1.2 0 0 0 2.4 0c0-1-1.2-2-1.2-4z', fill: true }],
+        gradient: [{ d: 'M3 3h18v18H3z' }, { d: 'M3 21L21 3v18z', fill: true }], pattern: 'M3 3h18v18H3zM3 9l6-6M3 15L15 3M3 21L21 3M9 21l12-12M15 21l6-6',
+        palette: ['M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-1-2 0-3 2-1 3-1a4 4 0 0 0 4-4c0-4.5-4-8-9-8z',
+            { d: 'M7.5 11m-1.2 0a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0M10.5 7m-1.2 0a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0M15 7.5m-1.2 0a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0', fill: true }]
+    };
+
+    function spIcon(name, size) {
+        var def = SP_ICONS[name];
+        var s = size || 18;
+        var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" ' +
+            'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">';
+        if (def && def.text)
+            svg += '<text x="12" y="' + (12 + (def.size || 12) * 0.36) + '" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-weight="' +
+                (def.bold ? 800 : 600) + '" font-size="' + (def.size || 12) + '" fill="currentColor" stroke="none">' + def.text + '</text>';
+        else
+            [].concat(def || []).forEach(function (layer) {
+                if (typeof layer === 'string') layer = { d: layer };
+                svg += '<path d="' + layer.d + '"' + (layer.fill ? ' fill="currentColor"' : '') + (layer.dash ? ' stroke-dasharray="' + layer.dash + '"' : '') +
+                    (layer.w ? ' stroke-width="' + layer.w + '"' : '') + (layer.o ? ' opacity="' + layer.o + '"' : '') + '/>';
+            });
+        var span = document.createElement('span');
+        span.className = 'sp-ico';
+        span.innerHTML = svg + '</svg>';
+        return span;
+    }
+
+    function spEl(tag, cls, text) {
+        var e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined && text !== null) e.textContent = text;
+        return e;
+    }
+
+    function spDark() {
+        return !!(window.Editor && typeof window.Editor.isDarkMode === 'function' && guard('stylePanel.dark', function () { return window.Editor.isDarkMode(); }));
+    }
+
+    // ---- styles: kinds, common tokens, combining ---------------------------------------------------------------------
+
+    /** node, edge or label (a text cell, or a label on a connector). */
+    function spKind(graph, cell) {
+        var model = graph.getModel();
+        if (model.isEdge(cell)) return 'edge';
+        if (model.isEdge(model.getParent(cell))) return 'label';
+        var named = parseStyle(model.getStyle(cell)).named;
+        return named.indexOf('text') >= 0 || named.indexOf('edgeLabel') >= 0 ? 'label' : 'node';
+    }
+
+    function spStyleString(parsed) {
+        return parsed.named.map(function (n) { return n + ';'; }).join('') +
+            Object.keys(parsed.own).map(function (k) { return k + '=' + parsed.own[k] + ';'; }).join('');
+    }
+
+    /** A style object (graph.currentVertexStyle) as a style string. */
+    function spObjectStyle(obj) {
+        if (!obj) return '';
+        return Object.keys(obj).filter(function (k) { return obj[k] !== null && obj[k] !== undefined; })
+            .map(function (k) { return k + '=' + obj[k] + ';'; }).join('');
+    }
+
+    function spPatchString(keys) {
+        return Object.keys(keys).filter(function (k) { return keys[k] !== null && keys[k] !== undefined && keys[k] !== ''; })
+            .map(function (k) { return k + '=' + keys[k] + ';'; }).join('');
+    }
+
+    /** The style the strings share: all of it when they are alike, else the named styles and key=values they all have. */
+    function spCommon(styles) {
+        if (!styles.length) return '';
+        if (styles.every(function (s) { return s === styles[0]; })) return styles[0];
+        var parsed = styles.map(parseStyle), first = parsed[0];
+        var named = first.named.filter(function (n) { return parsed.every(function (p) { return p.named.indexOf(n) >= 0; }); });
+        var own = {};
+        for (var k in first.own)
+            if (parsed.every(function (p) { return p.own[k] === first.own[k]; })) own[k] = first.own[k];
+        return spStyleString({ named: named, own: own });
+    }
+
+    /** A cell's style painted with another: merge lays its keys over the cell's; otherwise it replaces the style but SP_KEEP. */
+    function spCombine(cellStyle, style, merge) {
+        var cell = parseStyle(cellStyle), next = parseStyle(style);
+        if (merge) {
+            var own = {}, k;
+            for (k in cell.own) own[k] = cell.own[k];
+            for (k in next.own) own[k] = next.own[k];
+            return spStyleString({ named: next.named.length ? next.named : cell.named, own: own });
+        }
+        SP_KEEP.forEach(function (key) { if (cell.own[key] !== undefined && next.own[key] === undefined) next.own[key] = cell.own[key]; });
+        return spStyleString(next);
+    }
+
+    function spResolved(graph, style, kind) {
+        var sheet = graph.getStylesheet();
+        var base = kind === 'edge' ? sheet.getDefaultEdgeStyle() : sheet.getDefaultVertexStyle();
+        return guard('stylePanel.resolve', function () { return sheet.getCellStyle(style || '', base); }) || {};
+    }
+
+    function spColor(v, fallback) {
+        if (v === undefined || v === null || v === '' || v === 'default') return fallback;
+        return v === 'none' ? 'transparent' : v;
+    }
+
+    function spHex(v, fallback) {
+        return /^#[0-9a-f]{6}$/i.test(String(v || '')) ? v : fallback;
+    }
+
+    /** Makes an element look like a style: its fill (or gradient), line, corners and text color; connectors as a line. */
+    function spPaint(elm, graph, style, kind) {
+        var s = spResolved(graph, style, kind);
+        var dark = spDark();
+        var ink = dark ? '#e6e6e6' : '#1a1a1a', paper = dark ? '#2a2a2a' : '#ffffff';
+        var stroke = spColor(s.strokeColor, ink);
+        elm.style.color = spColor(s.fontColor, ink);
+        if (kind === 'edge') {
+            elm.style.background = 'transparent';
+            elm.style.borderColor = 'rgba(128,128,128,.35)';
+            var line = document.createElementNS(SVG_NS, 'svg');
+            line.setAttribute('viewBox', '0 0 40 20');
+            line.setAttribute('preserveAspectRatio', 'none');
+            line.innerHTML = '<path d="M4 16 ' + (s.curved == 1 ? 'C 14 16 26 4 36 4' : s.edgeStyle ? 'H 20 V 4 H 36' : 'L 36 4') + '" fill="none" stroke="' + stroke +
+                '" stroke-width="' + Math.min(4, parseFloat(s.strokeWidth) || 1.5) + '"' + (s.dashed == 1 ? ' stroke-dasharray="4 3"' : '') + '/>' +
+                (s.endArrow !== 'none' ? '<path d="M31 2 L37 4 L33 9 Z" fill="' + stroke + '"/>' : '');
+            elm.insertBefore(line, elm.firstChild);
+            return;
+        }
+        var fill = kind === 'label' && (s.fillColor === undefined || s.fillColor === 'none') ? 'transparent' : spColor(s.fillColor, paper);
+        var gradient = spColor(s.gradientColor, null);
+        var dirs = { south: 'to bottom', north: 'to top', east: 'to right', west: 'to left' };
+        elm.style.background = gradient && fill !== 'transparent'
+            ? (s.gradientDirection === 'radial' ? 'radial-gradient(' + fill + ',' + gradient + ')' : 'linear-gradient(' + (dirs[s.gradientDirection] || 'to bottom') + ',' + fill + ',' + gradient + ')')
+            : fill;
+        if (fill === 'transparent' && kind !== 'label') elm.classList.add('sp-checker');
+        elm.style.borderColor = kind === 'label' && stroke === ink && !s.strokeColor ? 'rgba(128,128,128,.35)' : stroke;
+        elm.style.borderStyle = s.dashed == 1 ? 'dashed' : 'solid';
+        elm.style.borderRadius = s.rounded == 1 ? '7px' : s.shape === 'ellipse' || /ellipse/.test(style || '') ? '50%' : '3px';
+        if (s.shadow == 1) elm.style.boxShadow = '2px 2px 0 rgba(0,0,0,.3)';
+        if (s.opacity !== undefined && s.opacity < 100) elm.style.opacity = Math.max(0.25, s.opacity / 100);
+        if (kind === 'label') elm.style.fontStyle = 'italic';
+    }
+
+    // ---- applying ---------------------------------------------------------------------------------------------------
+
+    /** Changes the cells' styles in one undoable edit (fn returns the new style, or null to leave the cell); flashes them. */
+    function spUpdate(graph, cells, fn) {
+        var model = graph.getModel(), changed = [];
+        if (!cells.length) return changed;
+        model.beginUpdate();
+        try {
+            cells.forEach(function (c) {
+                var style = model.getStyle(c) || '';
+                var next = fn(c, style);
+                if (next === null || next === undefined || next === style) return;
+                model.setStyle(c, next);
+                changed.push(c);
+            });
+        } finally {
+            model.endUpdate();
+        }
+        spFlash(graph, changed);
+        return changed;
+    }
+
+    function spSetKeys(graph, cells, keys) {
+        return spUpdate(graph, cells, function (c, style) {
+            var edge = graph.getModel().isEdge(c);
+            for (var k in keys) {
+                if (edge && SP_FILL_KEYS.indexOf(k) >= 0) continue;
+                style = window.mxUtils.setStyle(style, k, keys[k]);
+            }
+            return style;
+        });
+    }
+
+    /** A color goes where it makes sense: fill of a node, line of a connector, text of a label (or what `which` says). */
+    function spApplyColor(graph, cells, color, which) {
+        spView.lastFill = color;
+        spSaveView();
+        return spUpdate(graph, cells, function (c, style) {
+            var kind = spKind(graph, c);
+            var key = which === 'stroke' ? 'strokeColor' : which === 'font' ? 'fontColor' : kind === 'edge' ? 'strokeColor' : kind === 'label' ? 'fontColor' : 'fillColor';
+            return window.mxUtils.setStyle(style, key, color);
+        });
+    }
+
+    /** A brief pink outline around cells that just changed. */
+    function spFlash(graph, cells) {
+        if (!window.mxCellHighlight || !cells || !cells.length) return;
+        cells.slice(0, 40).forEach(function (cell) {
+            var st = graph.view.getState(cell);
+            if (!st) return;
+            guard('stylePanel.flash', function () {
+                var h = new window.mxCellHighlight(graph, '#ff2d95', 3);
+                h.highlight(st);
+                var node = h.shape && h.shape.node;
+                if (node) {
+                    node.style.transition = 'opacity .5s ease-out';
+                    setTimeout(function () { node.style.opacity = '0'; }, 40);
+                }
+                setTimeout(function () { h.destroy(); }, 600);
+            });
+        });
+    }
+
+    function spToast(ui, text, tone) {
+        var old = document.querySelector('.sp-toast');
+        if (old) old.remove();
+        var host = ui.editor.graph.container.getBoundingClientRect();
+        var t = spEl('div', 'sp-toast sp-t-' + (tone || 'info'), text);
+        t.style.left = (host.left + host.width / 2) + 'px';
+        t.style.top = (host.top + 14) + 'px';
+        document.body.appendChild(t);
+        setTimeout(function () { t.classList.add('sp-out'); }, 1700);
+        setTimeout(function () { t.remove(); }, 2100);
+    }
+
+    // ---- slots ------------------------------------------------------------------------------------------------------
+
+    function spSlotStyle(slot, kind) {
+        if (!slot) return null;
+        if (slot[kind] !== undefined) return slot[kind];
+        if (kind === 'label' && slot.node !== undefined) return slot.node;
+        if (kind === 'node' && slot.label !== undefined) return slot.label;
+        return null;
+    }
+
+    function spSlotKinds(slot) {
+        return ['node', 'edge', 'label'].filter(function (k) { return slot && slot[k] !== undefined; });
+    }
+
+    /** What Ctrl+Shift+# stores for the selection: { slot, what }. */
+    function spCapture(graph) {
+        var model = graph.getModel(), cells = graph.getSelectionCells();
+        if (!cells.length) return { slot: { node: spObjectStyle(graph.currentVertexStyle) }, what: 'the default node style' };
+        var by = { node: [], edge: [], label: [] };
+        cells.forEach(function (c) { by[spKind(graph, c)].push(model.getStyle(c) || ''); });
+        var kinds = ['node', 'edge', 'label'].filter(function (k) { return by[k].length; });
+        var slot = {};
+        kinds.forEach(function (k) { slot[k] = spCommon(by[k]); });
+        if (kinds.length > 1) return { slot: slot, what: 'a 3-way slot (' + kinds.join(', ') + ')' };
+        var k = kinds[0], alike = by[k].every(function (s) { return s === by[k][0]; });
+        if (alike) return { slot: slot, what: 'the selected ' + k + ' style' };
+        if (slot[k]) return { slot: slot, what: 'the styles the ' + by[k].length + ' ' + k + 's share' };
+        return { slot: { node: spObjectStyle(graph.currentVertexStyle) }, what: 'the default node style (nothing in common)' };
+    }
+
+    function spRefreshSlots(flash, shake) {
+        Array.prototype.forEach.call(document.querySelectorAll('.sp-slots'), function (bar) { if (bar._render) bar._render(flash, shake); });
+    }
+
+    function spStore(ui, digit, slot, what) {
+        slot.at = Date.now();
+        spSlots.items[digit] = slot;
+        spSaveSlots();
+        spView.lastSlot = digit;
+        spSaveView();
+        spToast(ui, 'Slot ' + digit + ' ← ' + what, 'store');
+        spRefreshSlots(digit);
+    }
+
+    function spApplySlot(ui, digit, cells) {
+        var graph = ui.editor.graph, slot = spSlots.items[digit];
+        if (!slot) {
+            spToast(ui, 'Slot ' + digit + ' is empty — Ctrl+Shift+' + digit + ' stores the selection\'s style', 'warn');
+            spRefreshSlots(null, digit);
+            return;
+        }
+        cells = cells || graph.getSelectionCells();
+        if (!cells.length) {
+            spToast(ui, 'Select something to paint with slot ' + digit, 'warn');
+            return;
+        }
+        var changed = spUpdate(graph, cells, function (c, style) {
+            var s = spSlotStyle(slot, spKind(graph, c));
+            return s === null ? null : spCombine(style, s, slot.patch);
+        });
+        if (!changed.length) spToast(ui, 'Slot ' + digit + ' has no ' + spKind(graph, cells[0]) + ' style', 'warn');
+        spView.lastSlot = digit;
+        spSaveView();
+        spRefreshSlots(digit);
+    }
+
+    function spMakeDefault(ui, digit, quiet) {
+        var graph = ui.editor.graph, slot = spSlots.items[digit];
+        if (!slot) {
+            if (!quiet) spToast(ui, 'Slot ' + digit + ' is empty', 'warn');
+            return;
+        }
+        var node = slot.node !== undefined ? slot.node : slot.label;
+        if (node !== undefined) {
+            var own = parseStyle(node).own;
+            if (slot.patch) {
+                var merged = window.mxUtils.clone(graph.currentVertexStyle || {});
+                for (var k in own) merged[k] = own[k];
+                own = merged;
+            }
+            graph.currentVertexStyle = own;
+        }
+        if (slot.edge !== undefined) graph.currentEdgeStyle = parseStyle(slot.edge).own;
+        spSlots.defaultSlot = digit;
+        spSaveSlots();
+        if (!quiet) {
+            guard('stylePanel.styleChanged', function () {
+                ui.fireEvent(new window.mxEventObject('styleChanged', 'keys', [], 'values', [], 'cells', []));
+            });
+            spToast(ui, 'New cells now get slot ' + digit + '\'s style', 'default');
+            spRefreshSlots(digit);
+        }
+    }
+
+    function spClear(ui, digit) {
+        if (!spSlots.items[digit]) return;
+        delete spSlots.items[digit];
+        if (spSlots.defaultSlot === digit) spSlots.defaultSlot = null;
+        spSaveSlots();
+        spToast(ui, 'Slot ' + digit + ' cleared', 'clear');
+        spRefreshSlots(digit);
+    }
+
+    function spSwap(ui, a, b) {
+        if (a === b) return;
+        var x = spSlots.items[a], y = spSlots.items[b];
+        if (x) spSlots.items[b] = x; else delete spSlots.items[b];
+        if (y) spSlots.items[a] = y; else delete spSlots.items[a];
+        if (spSlots.defaultSlot === a) spSlots.defaultSlot = b; else if (spSlots.defaultSlot === b) spSlots.defaultSlot = a;
+        spSaveSlots();
+        spToast(ui, y ? 'Slots ' + a + ' and ' + b + ' swapped' : 'Moved to slot ' + b, 'store');
+        spRefreshSlots(b);
+    }
+
+    /** What a dragged thing becomes when it is stored in a slot. */
+    function spSlotFromPayload(p) {
+        switch (p.t) {
+            case 'patch': return { node: spPatchString(p.keys), edge: spPatchString(spEdgeKeys(p.keys)), patch: true };
+            case 'color': return { node: 'fillColor=' + p.color + ';', edge: 'strokeColor=' + p.color + ';', label: 'fontColor=' + p.color + ';', patch: true };
+            case 'style': var s = {}; s[p.kind] = p.style; return s;
+        }
+        return null;
+    }
+
+    function spEdgeKeys(keys) {
+        var out = {};
+        for (var k in keys) if (SP_FILL_KEYS.indexOf(k) < 0) out[k] = keys[k];
+        return out;
+    }
+
+    function spPayloadText(p) {
+        switch (p.t) {
+            case 'slot': return 'Slot ' + p.digit;
+            case 'patch': return spPatchString(p.keys);
+            case 'color': return p.color;
+            case 'style': return p.style;
+        }
+        return '';
+    }
+
+    // ---- drag and drop ----------------------------------------------------------------------------------------------
+
+    function spDragEnd() {
+        spDrag = null;
+        document.body.classList.remove('sp-drag-on');
+        Array.prototype.forEach.call(document.querySelectorAll('.sp-over'), function (e) { e.classList.remove('sp-over'); });
+        if (spCanvasDrop) spCanvasDrop.clear();
+    }
+
+    /** Makes an element draggable: payload() is what it carries, label what the drag chip says. */
+    function spDraggable(elm, ui, payload, label, swatch) {
+        elm.draggable = true;
+        elm.addEventListener('dragstart', function (e) {
+            var p = payload();
+            if (!p) { e.preventDefault(); return; }
+            spDrag = p;
+            e.dataTransfer.effectAllowed = 'copyMove';
+            e.dataTransfer.setData('text/plain', spPayloadText(p));
+            guard('stylePanel.drag', function () { e.dataTransfer.setData(SP_MIME, JSON.stringify(p)); });
+            var ghost = spEl('div', 'sp-ghost');
+            var dot = spEl('i');
+            if (swatch) swatch(dot); else dot.style.background = p.color || '#3fb7f0';
+            ghost.appendChild(dot);
+            ghost.appendChild(document.createTextNode(label || spPayloadText(p)));
+            document.body.appendChild(ghost);
+            e.dataTransfer.setDragImage(ghost, 14, 14);
+            setTimeout(function () { ghost.remove(); }, 0);
+            elm.classList.add('sp-dragging');
+            // a frame later: changing the page as the drag starts would cancel it
+            setTimeout(function () { if (spDrag) document.body.classList.add('sp-drag-on'); }, 0);
+        });
+        elm.addEventListener('dragend', function () { elm.classList.remove('sp-dragging'); spDragEnd(); });
+    }
+
+    function spDropTarget(elm, accept, drop) {
+        elm.addEventListener('dragover', function (e) {
+            if (!spDrag || !accept(spDrag)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            elm.classList.add('sp-over');
+        });
+        elm.addEventListener('dragleave', function (e) {
+            if (!e.relatedTarget || !elm.contains(e.relatedTarget)) elm.classList.remove('sp-over');
+        });
+        elm.addEventListener('drop', function (e) {
+            if (!spDrag || !accept(spDrag)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            var p = spDrag;
+            spDragEnd();
+            guard('stylePanel.drop', function () { drop(p, e); });
+        });
+    }
+
+    /** Applies a dragged thing to cells (a drop on the canvas, a click). */
+    function spApplyPayload(ui, p, cells, e) {
+        var graph = ui.editor.graph;
+        switch (p.t) {
+            case 'slot': return spApplySlot(ui, p.digit, cells);
+            case 'patch': return spSetKeys(graph, cells, p.keys);
+            case 'color': return spApplyColor(graph, cells, p.color, e && e.shiftKey ? 'stroke' : e && (e.ctrlKey || e.altKey) ? 'font' : null);
+            case 'style':
+                var changed = spUpdate(graph, cells, function (c, style) {
+                    var kind = spKind(graph, c);
+                    return kind === p.kind || (kind !== 'edge' && p.kind !== 'edge') ? spCombine(style, p.style, false) : null;
+                });
+                if (!changed.length) spToast(ui, 'That is a' + (p.kind === 'edge' ? ' connector' : ' shape') + ' style', 'warn');
+                return changed;
+        }
+    }
+
+    /** A drop on empty canvas: a new node in the dropped style, where it was dropped. */
+    function spDropNew(ui, p, pt) {
+        var graph = ui.editor.graph, model = graph.getModel();
+        var style = null, label = false;
+        if (p.t === 'slot') {
+            var slot = spSlots.items[p.digit];
+            style = spSlotStyle(slot, 'node');
+            if (style !== null && slot.patch) style = 'whiteSpace=wrap;html=1;' + style;
+            label = slot && slot.node === undefined && slot.label !== undefined;
+        } else if (p.t === 'patch') style = 'whiteSpace=wrap;html=1;' + spPatchString(p.keys);
+        else if (p.t === 'color') style = 'whiteSpace=wrap;html=1;fillColor=' + p.color + ';';
+        else if (p.t === 'style' && p.kind !== 'edge') { style = p.style; label = p.kind === 'label'; }
+        if (style === null || style === undefined) {
+            spToast(ui, 'Drop connector styles on a connector', 'warn');
+            return;
+        }
+        var w = label ? 60 : 120, h = label ? 30 : 60;
+        var s = graph.view.scale, t = graph.view.translate;
+        var x = pt.x / s - t.x - w / 2, y = pt.y / s - t.y - h / 2;
+        if (graph.isGridEnabled()) { x = graph.snap(x); y = graph.snap(y); }
+        var vertex;
+        model.beginUpdate();
+        try {
+            vertex = graph.insertVertex(graph.getDefaultParent(), null, label ? 'Text' : '', x, y, w, h, style);
+        } finally {
+            model.endUpdate();
+        }
+        graph.setSelectionCell(vertex);
+        spFlash(graph, [vertex]);
+    }
+
+    var spCanvasDrop = null;
+
+    function installCanvasDrop(ui) {
+        var graph = ui.editor.graph, container = graph.container;
+        var highlight = null, last;
+
+        function clear() {
+            if (highlight) { highlight.destroy(); highlight = null; }
+            last = undefined;
+        }
+        spCanvasDrop = { clear: clear };
+
+        function hit(e) {
+            var pt = window.mxUtils.convertPoint(container, e.clientX, e.clientY);
+            return { pt: pt, cell: graph.getCellAt(pt.x, pt.y) };
+        }
+
+        container.addEventListener('dragover', function (e) {
+            if (!spDrag) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'copy';
+            var h = hit(e);
+            if (h.cell === last) return;
+            clear();
+            last = h.cell;
+            var st = h.cell && graph.view.getState(h.cell);
+            if (st && window.mxCellHighlight) {
+                highlight = new window.mxCellHighlight(graph, spDrag.t === 'color' ? spDrag.color : '#7a4fd6', 4, true);
+                highlight.highlight(st);
+            }
+        }, true);
+        container.addEventListener('dragleave', function (e) {
+            if (!e.relatedTarget || !container.contains(e.relatedTarget)) clear();
+        }, true);
+        container.addEventListener('drop', function (e) {
+            if (!spDrag) return;
+            e.preventDefault();
+            e.stopPropagation();
+            var p = spDrag, h = hit(e);
+            spDragEnd();
+            guard('stylePanel.canvasDrop', function () {
+                if (!h.cell) return spDropNew(ui, p, h.pt);
+                var cells = graph.isCellSelected(h.cell) ? graph.getSelectionCells() : [h.cell];
+                spApplyPayload(ui, p, cells, e);
+            });
+        }, true);
+    }
+
+    // ---- the heads-up display and the keys --------------------------------------------------------------------------
+
+    var SP_MODES = {
+        paint: { title: 'Slots — Ctrl+digit paints the selection', color: '#3fb7f0' },
+        store: { title: 'Store — tap a digit to keep ', color: '#5cb85c' },
+        default: { title: 'Default — tap a digit to make it the style of new cells', color: '#6c8ebf' },
+        clear: { title: 'Clear — tap a digit to forget its style', color: '#e53935' }
+    };
+
+    var spHud = { el: null, mode: null, timer: 0 };
+
+    function spModeOf(e) {
+        var ctrl = e.ctrlKey || e.metaKey;
+        if (ctrl && e.shiftKey && !e.altKey) return 'store';
+        if (ctrl && e.altKey && !e.shiftKey) return 'clear';
+        if (!ctrl && e.altKey && e.shiftKey) return 'default';
+        if (ctrl && !e.altKey && !e.shiftKey) return 'paint';
+        return null;
+    }
+
+    function spHudHide() {
+        clearTimeout(spHud.timer);
+        spHud.timer = 0;
+        if (spHud.el) { spHud.el.remove(); spHud.el = null; }
+        spHud.mode = null;
+    }
+
+    function spHudShow(ui, mode) {
+        var graph = ui.editor.graph;
+        var info = SP_MODES[mode];
+        if (!info) return spHudHide();
+        if (spHud.el && spHud.mode === mode) return;
+        if (spHud.el) spHud.el.remove();
+        var hud = spEl('div', 'sp-hud');
+        hud.style.borderTopColor = info.color;
+        var title = spEl('div', 'sp-hud-title');
+        title.appendChild(spIcon(mode === 'clear' ? 'trash' : mode === 'store' ? 'down' : mode === 'default' ? 'star' : 'bucket', 14));
+        title.appendChild(document.createTextNode(info.title + (mode === 'store' ? spCapture(graph).what : '')));
+        hud.appendChild(title);
+        hud.appendChild(spSlotBar(ui, mode).root);
+        var box = graph.container.getBoundingClientRect();
+        hud.style.left = (box.left + box.width / 2) + 'px';
+        hud.style.top = Math.max(box.top + 8, box.bottom - 118) + 'px';
+        document.body.appendChild(hud);
+        spHud.el = hud;
+        spHud.mode = mode;
+    }
+
+    /**
+     * Takes draw.io's own bindings off the keys the slots and swatches use: Ctrl / Ctrl+Shift / Alt+Shift / Ctrl+Alt + digit
+     * (Ctrl+0 custom zoom, Ctrl+Shift+6 adaptive colors) and Alt+F/Y/L/T/H, Alt+1..8, Alt+Shift+Y; the menus stop showing
+     * the shortcuts that went. VERIFY on a version change: ui.keyHandler.controlKeys / controlShiftKeys / normalKeys,
+     * ui.altActions / altShiftActions / ctrlAltActions, action.shortcut.
+     */
+    function unbindConflictingKeys(ui) {
+        var kh = ui.keyHandler;
+        var codes = [];
+        for (var c = 48; c <= 57; c++) codes.push(c);
+        for (var n = 96; n <= 105; n++) codes.push(n);
+        var taken = [];
+        codes.forEach(function (code) {
+            [kh && kh.controlKeys, kh && kh.controlShiftKeys, ui.altShiftActions, ui.ctrlAltActions, ui.altActions].forEach(function (map) {
+                if (map && map[code]) { taken.push(code); delete map[code]; }
+            });
+        });
+        [70, 89, 76, 84, 72].forEach(function (code) { if (ui.altActions && ui.altActions[code]) delete ui.altActions[code]; });
+        if (ui.altShiftActions && ui.altShiftActions[89]) delete ui.altShiftActions[89];
+        ['customZoom', 'adaptiveColors'].forEach(function (name) {
+            var a = ui.actions.get(name);
+            if (a && /(^|\+)(0|6)$/.test(a.shortcut || '')) a.shortcut = null;
+        });
+        log('unbound draw.io keys: ' + taken.join(', '));
+    }
+
+    function installStyleKeys(ui) {
+        var graph = ui.editor.graph;
+
+        // Typing somewhere: not the hidden element draw.io focuses while Ctrl is down (ui.clipboardElt, to catch the native
+        // copy / paste) or its typing shim, nor a checkbox / button-like input of the panels.
+        function busy(e) {
+            if (graph.isEditing() || (ui.dialogs && ui.dialogs.length)) return true;
+            var t = e.target;
+            if (!t || t === ui.clipboardElt || t === ui.typingShim) return false;
+            if (t.tagName === 'INPUT') return !/^(checkbox|radio|button|range|color|submit|reset)$/i.test(t.type);
+            return !!(t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName));
+        }
+
+        function digitOf(e) {
+            var m = /^(?:Digit|Numpad)(\d)$/.exec(e.code || '');
+            if (m) return m[1];
+            var k = e.keyCode;
+            return k >= 48 && k <= 57 ? String(k - 48) : k >= 96 && k <= 105 ? String(k - 96) : null;
+        }
+
+        unbindConflictingKeys(ui);
+
+        function deck() {
+            return Array.prototype.filter.call(document.querySelectorAll('.sp-deck'), function (d) { return d.offsetWidth > 0; })[0] || null;
+        }
+
+        document.addEventListener('keydown', function (e) {
+            if (e.repeat && !digitOf(e)) return;
+            guard('styleKeys', function () {
+                if (busy(e)) { spHudHide(); return; }
+                var digit = digitOf(e), mode = spModeOf(e);
+
+                if (digit && mode) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    if (e.repeat) return;
+                    if (mode === 'paint') spApplySlot(ui, digit);
+                    else if (mode === 'store') { var c = spCapture(graph); spStore(ui, digit, c.slot, c.what); }
+                    else if (mode === 'default') spMakeDefault(ui, digit);
+                    else if (mode === 'clear') spClear(ui, digit);
+                    return;
+                }
+
+                // holding the modifiers for a moment shows the slots for that mode
+                if (/^(Control|Shift|Alt|Meta)$/.test(e.key)) {
+                    clearTimeout(spHud.timer);
+                    if (!mode) { spHudHide(); return; }
+                    if (spHud.el) { spHudShow(ui, mode); return; }
+                    spHud.timer = setTimeout(function () { guard('styleKeys.hud', function () { spHudShow(ui, mode); }); }, 550);
+                    return;
+                }
+                spHudHide();
+
+                // Alt+letter: the swatch tabs; Alt+1..8: the quick fills; Alt+Shift+Y: add a color to the palette
+                var d = deck();
+                if (!d || e.ctrlKey || e.metaKey || !e.altKey) return;
+                var letter = (e.code || '').replace(/^Key/, '');
+                if (e.shiftKey && letter === 'Y') {
+                    e.preventDefault();
+                    d._show('palette', true, 2);
+                    var input = d.querySelector('.sp-addbar input.sp-text');
+                    if (input) input.focus();
+                    return;
+                }
+                if (e.shiftKey) return;
+                var tab = SP_TABS.filter(function (t) { return t.key === letter; })[0];
+                if (tab) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    d._show(tab.id, true);
+                } else if (digit && digit !== '0' && digit !== '9' && graph.getSelectionCount() > 0) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    spApplyColor(graph, graph.getSelectionCells(), SP_QUICK_FILLS[parseInt(digit, 10) - 1]);
+                }
+            });
+        }, true);
+
+        document.addEventListener('keyup', function (e) {
+            if (!/^(Control|Shift|Alt|Meta)$/.test(e.key)) return;
+            var mode = spModeOf(e);
+            if (!mode) spHudHide();
+            else if (spHud.el) spHudShow(ui, mode);
+            else clearTimeout(spHud.timer);
+        }, true);
+        document.addEventListener('mousedown', function () { clearTimeout(spHud.timer); }, true);
+        window.addEventListener('blur', spHudHide);
+    }
+
+    // ---- history ----------------------------------------------------------------------------------------------------
+
+    function installStyleHistory(graph) {
+        var model = graph.getModel(), pending = 0;
+        model.addListener(window.mxEvent.CHANGE, function (sender, evt) {
+            guard('stylePanel.history', function () {
+                var edit = evt.getProperty('edit');
+                var changes = (edit && edit.changes) || evt.getProperty('changes') || [];
+                var seen = [];
+                changes.forEach(function (c) {
+                    if (!(window.mxStyleChange && c instanceof window.mxStyleChange) || seen.indexOf(c.cell) >= 0) return;
+                    seen.push(c.cell);
+                    var style = model.getStyle(c.cell);
+                    if (!style || !model.contains(c.cell)) return;
+                    var kind = spKind(graph, c.cell);
+                    spHistory = spHistory.filter(function (h) { return h.style !== style || h.kind !== kind; });
+                    spHistory.unshift({ style: style, kind: kind });
+                });
+                if (!seen.length) return;
+                if (spHistory.length > 48) spHistory.length = 48;
+                clearTimeout(pending);
+                pending = setTimeout(function () { writeStored(SP_HISTORY_KEY, spHistory); }, 400);
+            });
+        });
+    }
+
+    // ---- building blocks --------------------------------------------------------------------------------------------
+
+    /** A card: a rail (its name, turned; click to fold) and a body built by build(body, setRail). */
+    function spCard(id, title, build, opts) {
+        opts = opts || {};
+        var card = spEl('div', 'sp-card');
+        card.setAttribute('data-card', id);
+        var rail = spEl('div', 'sp-rail' + (opts.inkRail ? ' sp-ink-rail' : ''));
+        var body = spEl('div', 'sp-body' + (opts.flush ? ' sp-flush' : ''));
+        var chev = null, label = spEl('div', 'sp-rail-label', title), chip = null;
+        card.appendChild(rail);
+        card.appendChild(body);
+
+        function setRail(text, color) {
+            label.textContent = text;
+            if (color === undefined) return;
+            if (!chip) { chip = spEl('div', 'sp-rail-chip'); rail.appendChild(chip); }
+            chip.style.background = color || 'transparent';
+            chip.style.display = color ? '' : 'none';
+        }
+
+        function render() {
+            var folded = !!(opts.folded ? opts.folded.get() : spView.folded[id]);
+            if (chev) chev.remove();
+            chev = spIcon(folded ? 'chevR' : 'chevD', 12);
+            rail.insertBefore(chev, rail.firstChild);
+            rail.title = (folded ? 'Open ' : 'Fold ') + title;
+            card.classList.toggle('sp-folded', folded);
+            if (opts.keep) { opts.keep(body, folded); return; }
+            body.innerHTML = '';
+            label.textContent = folded && opts.short ? opts.short : title; // the turned name sets the card's least height
+            body.classList.toggle('sp-compact', folded && !!opts.compact);
+            if (folded && opts.compact) {
+                // folded: the condensed version (checkboxes, one row), not nothing
+                guard('stylePanel.' + id + '.compact', function () { opts.compact(body, setRail); });
+            } else if (folded) {
+                var line = spEl('div', 'sp-folded-line', title + ' …');
+                line.addEventListener('click', toggle);
+                body.appendChild(line);
+            } else {
+                guard('stylePanel.' + id, function () { build(body, setRail); });
+            }
+        }
+
+        function toggle() {
+            var folded = !!(opts.folded ? opts.folded.get() : spView.folded[id]);
+            if (opts.folded) opts.folded.set(!folded); else spView.folded[id] = !folded;
+            spSaveView();
+            render();
+        }
+
+        rail.appendChild(label);
+        rail.addEventListener('click', toggle);
+        if (opts.chip !== undefined) setRail(title, opts.chip);
+        render();
+        return card;
+    }
+
+    /** Pages of items with dots on the left; the wheel turns the pages. */
+    function spPaged(host, key, items, perPage, columns, renderItem, empty) {
+        var pages = Math.max(1, Math.ceil(items.length / perPage));
+        var page = Math.min(pages - 1, spView.pages[key] || 0);
+        var wrap = spEl('div', 'sp-paged');
+        var dots = spEl('div', 'sp-dots');
+        var grid = spEl('div', 'sp-grid');
+        grid.style.gridTemplateColumns = 'repeat(' + columns + ',minmax(0,1fr))';
+        wrap.appendChild(dots);
+        wrap.appendChild(grid);
+        host.appendChild(wrap);
+
+        function show(p, animate) {
+            page = (p + pages) % pages;
+            spView.pages[key] = page;
+            spSaveView();
+            dots.innerHTML = '';
+            if (pages > 1)
+                for (var i = 0; i < pages; i++) (function (i) {
+                    var dot = spEl('div', 'sp-dot' + (i === page ? ' sp-on' : ''));
+                    dot.title = 'Page ' + (i + 1);
+                    dot.addEventListener('click', function () { show(i, true); });
+                    dots.appendChild(dot);
+                })(i);
+            grid.innerHTML = '';
+            grid.className = 'sp-grid' + (animate ? ' sp-in' : '');
+            if (!items.length && empty) { grid.style.display = 'block'; grid.appendChild(spEl('div', 'sp-hint', empty)); return; }
+            items.slice(page * perPage, page * perPage + perPage).forEach(function (item, i) { grid.appendChild(renderItem(item, page * perPage + i)); });
+        }
+
+        var wheelAt = 0;
+        wrap.addEventListener('wheel', function (e) {
+            if (pages < 2 || Date.now() - wheelAt < 180) return;
+            e.preventDefault();
+            wheelAt = Date.now();
+            show(page + (e.deltaY > 0 ? 1 : -1), true);
+        }, { passive: false });
+        show(page, false);
+        return { page: function () { return page; } };
+    }
+
+    function spCheck(label, checked, onChange, title) {
+        var l = spEl('label', 'sp-check');
+        var input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = !!checked;
+        input.addEventListener('change', function () { onChange(input.checked); });
+        l.appendChild(input);
+        l.appendChild(typeof label === 'string' ? document.createTextNode(label) : label);
+        if (title) l.title = title;
+        return l;
+    }
+
+    function spRadio(group, label, checked, onPick) {
+        var l = spEl('label', 'sp-check');
+        var input = document.createElement('input');
+        input.type = 'radio';
+        input.name = group;
+        input.checked = !!checked;
+        input.addEventListener('change', function () { if (input.checked) onPick(); });
+        l.appendChild(input);
+        l.appendChild(document.createTextNode(label));
+        return l;
+    }
+
+    /**
+     * A number that is edited in place: drag it (sideways, or up and down when vertical), scroll on it, or click it to type.
+     * commit(value) runs once, when the drag, the scrolling or the typing ends.
+     */
+    function spScrub(value, title, commit, vertical) {
+        var n = spEl('span', 'sp-num', String(value));
+        n.title = title + ': ' + value + '\nDrag ' + (vertical ? 'up / down' : 'sideways') + ', scroll, or click to type';
+        n.style.cursor = vertical ? 'ns-resize' : 'ew-resize';
+        var drag = null, wheelTimer = 0, pending = value;
+
+        n.addEventListener('pointerdown', function (e) {
+            if (e.button !== 0 || n.querySelector('input')) return;
+            drag = { x: e.clientX, y: e.clientY, cur: value, moved: false };
+            n.setPointerCapture(e.pointerId);
+            e.preventDefault();
+        });
+        n.addEventListener('pointermove', function (e) {
+            if (!drag) return;
+            var d = Math.round((vertical ? drag.y - e.clientY : e.clientX - drag.x) / 4);
+            if (d) drag.moved = true;
+            drag.cur = Math.max(0, value + d);
+            n.textContent = drag.cur;
+            n.classList.toggle('sp-live', drag.moved);
+        });
+        n.addEventListener('pointerup', function () {
+            if (!drag) return;
+            var d = drag;
+            drag = null;
+            n.classList.remove('sp-live');
+            if (!d.moved) edit();
+            else if (d.cur !== value) commit(d.cur);
+        });
+        n.addEventListener('pointercancel', function () { drag = null; n.textContent = value; n.classList.remove('sp-live'); });
+        n.addEventListener('wheel', function (e) {
+            e.preventDefault();
+            pending = Math.max(0, pending + (e.deltaY < 0 ? 1 : -1));
+            n.textContent = pending;
+            n.classList.add('sp-live');
+            clearTimeout(wheelTimer);
+            wheelTimer = setTimeout(function () { n.classList.remove('sp-live'); if (pending !== value) commit(pending); }, 450);
+        }, { passive: false });
+
+        function edit() {
+            var input = spEl('input', 'sp-text');
+            input.type = 'number';
+            input.min = '0';
+            input.value = value;
+            n.textContent = '';
+            n.appendChild(input);
+            input.focus();
+            input.select();
+            var done = false;
+            function finish(ok) {
+                if (done) return;
+                done = true;
+                var v = parseFloat(input.value);
+                n.textContent = value;
+                if (ok && !isNaN(v) && v >= 0 && v !== value) commit(v);
+            }
+            input.addEventListener('keydown', function (e) {
+                e.stopPropagation();
+                if (e.key === 'Enter') finish(true);
+                else if (e.key === 'Escape') finish(false);
+            });
+            input.addEventListener('blur', function () { finish(true); });
+        }
+        return n;
+    }
+
+    function spColorSwatch(letter, value, title, onPick) {
+        var l = spEl('label', 'sp-swatch');
+        l.title = title;
+        l.style.background = spColor(value, 'transparent');
+        if (!value || value === 'none') l.classList.add('sp-checker');
+        l.appendChild(spEl('span', null, letter));
+        var input = document.createElement('input');
+        input.type = 'color';
+        input.value = spHex(value, '#ffffff');
+        input.addEventListener('input', function () { l.style.background = input.value; });
+        input.addEventListener('change', function () { onPick(input.value); });
+        l.appendChild(input);
+        return l;
+    }
+
+    function spSelect(options, value, title, onPick) {
+        var sel = spEl('select', 'sp-select');
+        sel.title = title;
+        options.forEach(function (o) {
+            var opt = spEl('option', null, o[1]);
+            opt.value = o[0];
+            if (String(o[0]) === String(value)) opt.selected = true;
+            sel.appendChild(opt);
+        });
+        sel.addEventListener('change', function () { onPick(sel.value); });
+        return sel;
+    }
+
+    // ---- the slot bar -----------------------------------------------------------------------------------------------
+
+    /** The ten slots (two rows of five) and, beside them, a peek at a slot's node, label and connector styles. */
+    function spSlotBar(ui, mode) {
+        var graph = ui.editor.graph;
+        var root = spEl('div', 'sp-slotwrap' + (mode ? ' sp-mode-' + mode : ''));
+        var bar = spEl('div', 'sp-slots');
+        var peek = spEl('div', 'sp-peek');
+        root.appendChild(bar);
+        root.appendChild(peek);
+
+        function showPeek(digit) {
+            peek.innerHTML = '';
+            var slot = digit && spSlots.items[digit];
+            if (mode === 'store') {
+                slot = spCapture(graph).slot;
+                peek.title = 'What will be stored';
+            } else peek.title = slot ? 'Slot ' + digit : '';
+            if (!slot) return;
+            var node = spEl('div', 'sp-peek-node', 'N');
+            var ns = spSlotStyle(slot, 'node');
+            if (ns !== null) spPaint(node, graph, ns, 'node'); else node.style.opacity = '.25';
+            peek.appendChild(node);
+            var label = spEl('div', 'sp-peek-label', 'label');
+            if (slot.label !== undefined) spPaint(label, graph, slot.label, 'label');
+            label.style.background = 'transparent';
+            label.style.border = '0';
+            peek.appendChild(label);
+            var svg = document.createElementNS(SVG_NS, 'svg');
+            svg.setAttribute('width', '56');
+            svg.setAttribute('height', '58');
+            var es = slot.edge !== undefined ? spResolved(graph, slot.edge, 'edge') : null;
+            var stroke = es ? spColor(es.strokeColor, spDark() ? '#e6e6e6' : '#333') : 'rgba(128,128,128,.4)';
+            svg.innerHTML = '<path d="M14 52 H 30 V 22" fill="none" stroke="' + stroke + '" stroke-width="' + (es ? Math.min(3, parseFloat(es.strokeWidth) || 1.5) : 1.2) +
+                '"' + (!es || es.dashed == 1 ? ' stroke-dasharray="3 2"' : '') + '/><path d="M26 27 L30 21 L34 27" fill="none" stroke="' + stroke + '" stroke-width="1.5"/>' +
+                '<circle cx="12" cy="52" r="5" fill="none" stroke="currentColor" stroke-width="1.2"/><text x="12" y="55" text-anchor="middle" font-size="7" ' +
+                'font-weight="bold" fill="currentColor">E</text>';
+            peek.appendChild(svg);
+        }
+
+        function render(flash, shake) {
+            bar.innerHTML = '';
+            SP_DIGITS.forEach(function (digit) {
+                var slot = spSlots.items[digit];
+                var chip = spEl('div', 'sp-slot' + (slot ? '' : ' sp-empty') + (spSlots.defaultSlot === digit ? ' sp-default' : '') +
+                    (spView.lastSlot === digit && !mode ? ' sp-last' : ''));
+                var face = spEl('div', 'sp-slot-face', digit);
+                var kinds = spSlotKinds(slot);
+                if (slot) spPaint(face, graph, spSlotStyle(slot, kinds[0]) || '', kinds[0] === 'edge' ? 'node' : kinds[0]);
+                face.style.borderRadius = '50%';
+                chip.appendChild(face);
+                if (slot) {
+                    var badges = spEl('div', 'sp-badges');
+                    kinds.forEach(function (k) { badges.appendChild(spEl('div', 'sp-badge sp-k-' + k, SP_KIND_LETTER[k])); });
+                    chip.appendChild(badges);
+                }
+                chip.title = slot
+                    ? 'Slot ' + digit + (slot.patch ? ' (swatch)' : '') + ' — ' + kinds.join(' + ') + (spSlots.defaultSlot === digit ? ', the default' : '') +
+                      '\nClick or Ctrl+' + digit + ': paint the selection · Shift+click or Ctrl+Shift+' + digit + ': store the selection\n' +
+                      'Alt+Shift+' + digit + ': make it the default · right-click or Ctrl+Alt+' + digit + ': clear · drag onto the canvas, another slot or the bin'
+                    : 'Slot ' + digit + ' is free: Shift+click or Ctrl+Shift+' + digit + ' stores the selection\'s style; or drop a swatch here';
+                if (flash === digit) chip.classList.add('sp-pop');
+                if (shake === digit) chip.classList.add('sp-shake');
+
+                if (!mode) {
+                    chip.addEventListener('click', function (e) {
+                        if (e.shiftKey) { var c = spCapture(graph); spStore(ui, digit, c.slot, c.what); }
+                        else if (e.altKey) spMakeDefault(ui, digit);
+                        else spApplySlot(ui, digit);
+                    });
+                    chip.addEventListener('contextmenu', function (e) { e.preventDefault(); spClear(ui, digit); });
+                    chip.addEventListener('mouseenter', function () { showPeek(digit); });
+                    spDraggable(chip, ui, function () { return spSlots.items[digit] ? { t: 'slot', digit: digit } : null; }, 'Slot ' + digit, function (dot) {
+                        var s = spSlots.items[digit], k = spSlotKinds(s)[0];
+                        spPaint(dot, graph, spSlotStyle(s, k) || '', k === 'edge' ? 'node' : k);
+                        dot.style.borderRadius = '50%';
+                    });
+                    spDropTarget(chip, function () { return true; }, function (p) {
+                        if (p.t === 'slot') spSwap(ui, p.digit, digit);
+                        else { var s = spSlotFromPayload(p); if (s) spStore(ui, digit, s, p.t === 'color' ? p.color : p.t === 'style' ? 'a ' + p.kind + ' style' : 'a swatch'); }
+                    });
+                }
+                bar.appendChild(chip);
+            });
+            showPeek(spView.lastSlot);
+        }
+
+        bar._render = render;
+        bar.addEventListener('mouseleave', function () { showPeek(spView.lastSlot); });
+        render();
+        return { root: root, render: render };
+    }
+
+    function spSlotsCard(ui) {
+        return spCard('slots', 'Slots', function (body) {
+            var bar = spSlotBar(ui);
+            body.appendChild(bar.root);
+            var bin = spEl('div', 'sp-bin');
+            bin.appendChild(spIcon('trash', 14));
+            bin.appendChild(document.createTextNode('Drop a slot here to clear it'));
+            spDropTarget(bin, function (p) { return p.t === 'slot' || (p.t === 'color' && spColors.indexOf(p.color) >= 0); }, function (p) {
+                if (p.t === 'slot') spClear(ui, p.digit);
+                else { spColors = spColors.filter(function (c) { return c !== p.color; }); writeStored(SP_COLORS_KEY, spColors); spRefreshDeck(); }
+            });
+            body.appendChild(bin);
+            body.appendChild(spEl('div', 'sp-hint', 'Ctrl+# paint · Ctrl+Shift+# store · Alt+Shift+# default · Ctrl+Alt+# clear'));
+        }, { inkRail: true, compact: function (body) { body.appendChild(spSlotBar(ui).root); } });
+    }
+
+    // ---- the swatch deck --------------------------------------------------------------------------------------------
+
+    function spRefreshDeck() {
+        Array.prototype.forEach.call(document.querySelectorAll('.sp-deck'), function (d) { if (d._show) d._show(spView.tab, false); });
+    }
+
+    function spSchemes() {
+        var rows = (window.StyleFormatPanel && window.StyleFormatPanel.prototype.defaultColorSchemes) || [];
+        var all = [];
+        rows.forEach(function (row) { (row || []).forEach(function (s) { all.push(s); }); });
+        return all;
+    }
+
+    function spSchemeKeys(s) {
+        return { fillColor: s.fill || null, strokeColor: s.stroke || null, fontColor: s.font || null, gradientColor: s.gradient || null };
+    }
+
+    function spDeckCard(ui, sstate) {
+        return spCard('deck', 'Swatches', function (body, setRail) {
+            var graph = ui.editor.graph;
+            var deck = spEl('div', 'sp-deck');
+            var tabs = spEl('div', 'sp-tabs');
+            var ink = spEl('div', 'sp-ink');
+            var pane = spEl('div', 'sp-pane');
+            tabs.appendChild(ink);
+            deck.appendChild(tabs);
+            deck.appendChild(pane);
+            body.appendChild(deck);
+
+            var buttons = {};
+            SP_TABS.forEach(function (t, i) {
+                var b = spEl('div', 'sp-tab');
+                b.appendChild(spEl('b', null, t.label));
+                b.appendChild(spEl('small', null, '⌥' + t.key));
+                b.title = t.label + ' (Alt+' + t.key + ')';
+                b.addEventListener('click', function () { show(t.id, true); });
+                b._index = i;
+                buttons[t.id] = b;
+                tabs.appendChild(b);
+            });
+
+            var fill = sstate.style ? sstate.style.fillColor : null;
+            function show(id, animate, page) {
+                if (!buttons[id]) id = 'styles';
+                spView.tab = id;
+                if (page !== undefined) spView.pages[id] = page;
+                spSaveView();
+                for (var k in buttons) buttons[k].classList.toggle('sp-on', k === id);
+                ink.style.transition = animate ? '' : 'none';
+                ink.style.transform = 'translateX(' + buttons[id]._index * 100 + '%)';
+                pane.innerHTML = '';
+                pane.className = 'sp-pane' + (animate ? ' sp-in' : '');
+                var label = SP_TABS[buttons[id]._index].label;
+                guard('stylePanel.tab.' + id, function () { SP_TAB_BUILDERS[id](ui, sstate, pane); });
+                var p = spView.pages[id];
+                setRail(label + (p ? ' ' + (p + 1) : ''), spColor(fill, null) || 'transparent');
+            }
+            deck._show = show;
+            show(spView.tab, false);
+        }, {
+            flush: true, chip: null,
+            // folded: one row of quick fills and one of the first styles
+            compact: function (body) {
+                var graph = ui.editor.graph;
+                var fills = spEl('div', 'sp-grid');
+                fills.style.gridTemplateColumns = 'repeat(8,minmax(0,1fr))';
+                SP_QUICK_FILLS.forEach(function (color, i) {
+                    var t = spEl('div', 'sp-tile');
+                    t.style.cssText += 'height:16px;background:' + color + ';color:#222;';
+                    t.title = color + ' (Alt+' + (i + 1) + ')';
+                    t.addEventListener('click', function () { spApplyColor(graph, graph.getSelectionCells(), color); });
+                    spDraggable(t, ui, function () { return { t: 'color', color: color }; }, color);
+                    fills.appendChild(t);
+                });
+                body.appendChild(fills);
+                var styles = spEl('div', 'sp-grid');
+                styles.style.cssText = 'grid-template-columns:repeat(8,minmax(0,1fr));margin-top:4px;';
+                spSchemes().slice(0, 8).forEach(function (scheme, i) {
+                    var keys = spSchemeKeys(scheme), style = spPatchString(keys);
+                    var t = spEl('div', 'sp-tile');
+                    spPaint(t, graph, style, 'node');
+                    t.style.height = '16px';
+                    t.style.borderRadius = '3px';
+                    t.title = 'Style ' + (i + 1);
+                    t.addEventListener('click', function () { spSetKeys(graph, graph.getSelectionCells(), keys); });
+                    spDraggable(t, ui, function () { return { t: 'patch', keys: keys }; }, 'Style ' + (i + 1));
+                    styles.appendChild(t);
+                });
+                body.appendChild(styles);
+            }
+        });
+    }
+
+    function spFillsTab(ui, sstate, pane) {
+        var graph = ui.editor.graph, cells = graph.getSelectionCells(), s = sstate.style || {};
+        var edgesOnly = cells.length > 0 && (sstate.vertices || []).length === 0;
+        function set(keys) { spSetKeys(graph, graph.getSelectionCells(), keys); }
+
+        if (!cells.length) pane.appendChild(spEl('div', 'sp-hint', 'Select shapes to fill them, or drag a fill onto the canvas.'));
+        else if (edgesOnly) {
+            pane.appendChild(spEl('div', 'sp-msg', 'Connector line'));
+            var r = spEl('div', 'sp-row');
+            r.appendChild(spColorSwatch('L', s.strokeColor, 'Line color', function (v) { set({ strokeColor: v }); }));
+            r.appendChild(spColorSwatch('T', s.fontColor, 'Label color', function (v) { set({ fontColor: v }); }));
+            var width = document.createElement('input');
+            width.type = 'range'; width.min = '1'; width.max = '8'; width.step = '1'; width.className = 'sp-range';
+            width.value = s.strokeWidth || 1;
+            width.title = 'Line width';
+            width.addEventListener('change', function () { set({ strokeWidth: width.value }); });
+            r.appendChild(width);
+            pane.appendChild(r);
+        } else if (s.fillColor === 'none' || sstate.fill === false) {
+            pane.appendChild(spEl('div', 'sp-msg', sstate.fill === false ? 'This shape cannot be filled.' : 'Fill color for this shape is disabled.'));
+            if (sstate.fill !== false) {
+                var r2 = spEl('div', 'sp-row');
+                var def = spEl('button', 'sp-btn');
+                def.appendChild(spIcon('bucket', 14));
+                def.appendChild(document.createTextNode('Enable default fill'));
+                def.addEventListener('click', function () { set({ fillColor: 'default' }); });
+                r2.appendChild(def);
+                if (spView.lastFill) {
+                    var last = spEl('button', 'sp-btn');
+                    var dot = spEl('span', 'sp-rail-chip');
+                    dot.style.background = spView.lastFill;
+                    last.appendChild(dot);
+                    last.appendChild(document.createTextNode('Last color'));
+                    last.addEventListener('click', function () { set({ fillColor: spView.lastFill }); });
+                    r2.appendChild(last);
+                }
+                pane.appendChild(r2);
+            }
+        } else {
+            var gradient = s.gradientColor && s.gradientColor !== 'none';
+            var row = spEl('div', 'sp-row');
+            row.appendChild(spSelect([['solid', '■ Solid'], ['gradient', '◩ Gradient']], gradient ? 'gradient' : 'solid', 'Fill type', function (v) {
+                set(v === 'gradient' ? { gradientColor: spView.lastFill && spView.lastFill !== s.fillColor ? spView.lastFill : '#7ea6e0' } : { gradientColor: null });
+            }));
+            if (gradient)
+                row.appendChild(spSelect([['south', '↓ South'], ['north', '↑ North'], ['east', '→ East'], ['west', '← West'], ['radial', '◎ Radial']],
+                    s.gradientDirection || 'south', 'Gradient direction', function (v) { set({ gradientDirection: v === 'south' ? null : v }); }));
+            pane.appendChild(row);
+            var colors = spEl('div', 'sp-row');
+            colors.appendChild(spColorSwatch('F', s.fillColor, 'Fill color', function (v) { spApplyColor(graph, graph.getSelectionCells(), v, 'fill'); }));
+            if (gradient) colors.appendChild(spColorSwatch('G', s.gradientColor, 'Gradient color', function (v) { set({ gradientColor: v }); }));
+            colors.appendChild(spColorSwatch('L', s.strokeColor, 'Line color', function (v) { set({ strokeColor: v }); }));
+            var none = spEl('button', 'sp-btn');
+            none.appendChild(spIcon('noFill', 14));
+            none.title = 'No fill';
+            none.addEventListener('click', function () { set({ fillColor: 'none' }); });
+            colors.appendChild(none);
+            pane.appendChild(colors);
+            var op = spEl('div', 'sp-row');
+            op.appendChild(spEl('span', null, 'Opacity'));
+            var range = document.createElement('input');
+            range.type = 'range'; range.min = '0'; range.max = '100'; range.step = '5'; range.className = 'sp-range';
+            range.value = s.fillOpacity !== undefined ? s.fillOpacity : 100;
+            var val = spEl('span', null, range.value + '%');
+            range.addEventListener('input', function () { val.textContent = range.value + '%'; });
+            range.addEventListener('change', function () { set({ fillOpacity: range.value === '100' ? null : range.value }); });
+            op.appendChild(range);
+            op.appendChild(val);
+            pane.appendChild(op);
+        }
+
+        // the quick fills, Alt+1..8
+        var quick = spEl('div', 'sp-grid');
+        quick.style.gridTemplateColumns = 'repeat(8,minmax(0,1fr))';
+        quick.style.marginTop = '5px';
+        SP_QUICK_FILLS.forEach(function (color, i) {
+            var t = spEl('div', 'sp-tile');
+            t.style.background = color;
+            t.style.color = '#222';
+            t.appendChild(spEl('b', null, '⌥' + (i + 1)));
+            t.title = color + ' (Alt+' + (i + 1) + ')';
+            t.addEventListener('click', function () { spApplyColor(graph, graph.getSelectionCells(), color, edgesOnly ? null : 'fill'); });
+            spDraggable(t, ui, function () { return { t: 'color', color: color }; }, color);
+            quick.appendChild(t);
+        });
+        pane.appendChild(quick);
+    }
+
+    function spStylesTab(ui, sstate, pane) {
+        var graph = ui.editor.graph;
+        var schemes = spSchemes();
+        var s = sstate.style || {};
+        spPaged(pane, 'styles', schemes, 24, 8, function (scheme, i) {
+            var keys = spSchemeKeys(scheme);
+            var t = spEl('div', 'sp-tile');
+            var style = spPatchString(keys);
+            spPaint(t, graph, style, 'node');
+            t.style.borderRadius = '3px';
+            if (scheme.fill === 'none') t.classList.add('sp-checker');
+            t.appendChild(spEl('b', null, String(i + 1)));
+            t.title = 'Style ' + (i + 1) + (scheme.fill || scheme.stroke ? ': ' + [scheme.fill, scheme.stroke, scheme.font].filter(Boolean).join(' / ') : ': the default colors') +
+                '\nClick to apply · drag onto a cell, the canvas or a slot';
+            if ((s.fillColor || '') === (scheme.fill || '') && (s.strokeColor || '') === (scheme.stroke || '') && sstate.cells && sstate.cells.length)
+                t.style.boxShadow = '0 0 0 2px #ff2d95';
+            t.addEventListener('click', function () { spSetKeys(graph, graph.getSelectionCells(), keys); });
+            spDraggable(t, ui, function () { return { t: 'patch', keys: keys }; }, 'Style ' + (i + 1), function (dot) { spPaint(dot, graph, style, 'node'); dot.style.borderRadius = '50%'; });
+            return t;
+        });
+    }
+
+    function spHsl(h, s, l) {
+        s /= 100; l /= 100;
+        var k = function (n) { return (n + h / 30) % 12; };
+        var a = s * Math.min(l, 1 - l);
+        var f = function (n) { return l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1))); };
+        return '#' + [f(0), f(8), f(4)].map(function (x) { return ('0' + Math.round(x * 255).toString(16)).slice(-2); }).join('');
+    }
+
+    function spPaletteTab(ui, sstate, pane) {
+        var graph = ui.editor.graph;
+        var hues = [], grays = [], lights = [18, 28, 38, 50, 62, 74, 87];
+        lights.forEach(function (l, r) {
+            hues.push(spHsl(0, 0, r === 0 ? 0 : l));
+            for (var h = 0; h < 15; h++) hues.push(spHsl(h * 24, r < 2 ? 70 : 78, l));
+        });
+        for (var g = 0; g <= 15; g++) grays.push(spHsl(0, 0, Math.round(g * 100 / 15)));
+        var preset = ((window.ColorDialog && window.ColorDialog.prototype.presetColors) || []).map(function (c) { return '#' + String(c).replace(/^#/, ''); })
+            .filter(function (c) { return /^#[0-9a-f]{6}$/i.test(c); });
+        var sets = [hues, grays.concat(preset), spColors.slice()];
+        var names = ['Colors', 'Grays and draw.io\'s presets', 'Mine (drop colors here)'];
+        var page = Math.min(2, spView.pages.palette || 0);
+        var all = sets[page];
+
+        var wrap = spEl('div', 'sp-paged');
+        var dots = spEl('div', 'sp-dots');
+        var grid = spEl('div', 'sp-grid');
+        grid.style.gridTemplateColumns = 'repeat(16,minmax(0,1fr))';
+        grid.style.gap = '1px';
+        wrap.appendChild(dots);
+        wrap.appendChild(grid);
+        pane.appendChild(wrap);
+        names.forEach(function (n, i) {
+            var dot = spEl('div', 'sp-dot' + (i === page ? ' sp-on' : ''));
+            dot.title = n;
+            dot.addEventListener('click', function () { spView.pages.palette = i; spSaveView(); spRefreshDeck(); });
+            dots.appendChild(dot);
+        });
+        if (!all.length) grid.appendChild(spEl('div', 'sp-hint', 'No colors of your own yet: add one below, or drag any color here.'));
+        all.forEach(function (color) {
+            var c = spEl('div', 'sp-color');
+            c.style.background = color;
+            c.title = color + '\nClick: fill (line of connectors, text of labels) · Shift: line · Ctrl: text' + (page === 2 ? ' · right-click: remove' : '');
+            c.addEventListener('click', function (e) {
+                c.classList.remove('sp-pop'); void c.offsetWidth; c.classList.add('sp-pop');
+                spApplyColor(graph, graph.getSelectionCells(), color, e.shiftKey ? 'stroke' : e.ctrlKey || e.metaKey ? 'font' : null);
+            });
+            if (page === 2) c.addEventListener('contextmenu', function (e) {
+                e.preventDefault();
+                spColors = spColors.filter(function (x) { return x !== color; });
+                writeStored(SP_COLORS_KEY, spColors);
+                spRefreshDeck();
+            });
+            spDraggable(c, ui, function () { return { t: 'color', color: color }; }, color);
+            grid.appendChild(c);
+        });
+
+        function add(color) {
+            color = String(color || '').trim();
+            if (/^[0-9a-f]{6}$/i.test(color)) color = '#' + color;
+            if (!/^#[0-9a-f]{6}$/i.test(color)) return false;
+            color = color.toLowerCase();
+            spColors = [color].concat(spColors.filter(function (c) { return c !== color; })).slice(0, 64);
+            writeStored(SP_COLORS_KEY, spColors);
+            spView.pages.palette = 2;
+            spSaveView();
+            spRefreshDeck();
+            return true;
+        }
+
+        var bar = spEl('div', 'sp-addbar');
+        var picker = spColorSwatch('+', '#3fb7f0', 'Pick a color to add', add);
+        picker.style.width = '22px';
+        picker.style.height = '18px';
+        bar.appendChild(picker);
+        var input = spEl('input', 'sp-text');
+        input.placeholder = '#Add to palette   ⌥⇧Y';
+        input.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') { if (!add(input.value)) { bar.classList.add('sp-shake'); setTimeout(function () { bar.classList.remove('sp-shake'); }, 600); } }
+            e.stopPropagation();
+        });
+        bar.appendChild(input);
+        spDropTarget(bar, function (p) { return p.t === 'color'; }, function (p) { add(p.color); });
+        spDropTarget(grid, function (p) { return p.t === 'color' && page === 2; }, function (p) { add(p.color); });
+        pane.appendChild(bar);
+    }
+
+    /** A CSS picture of a fill style. */
+    function spPatternCss(elm, val, color) {
+        var c = color || 'currentColor', bg;
+        switch (val) {
+            case 'solid': bg = c; break;
+            case 'hatch': case 'hachure': bg = 'repeating-linear-gradient(-45deg,' + c + ' 0 1.5px,transparent 1.5px 5px)'; break;
+            case 'cross-hatch': bg = 'repeating-linear-gradient(-45deg,' + c + ' 0 1.2px,transparent 1.2px 5px),repeating-linear-gradient(45deg,' + c + ' 0 1.2px,transparent 1.2px 5px)'; break;
+            case 'dots': bg = 'radial-gradient(' + c + ' 1.2px,transparent 1.7px) 0 0/5px 5px'; break;
+            case 'dashed': bg = 'repeating-linear-gradient(-45deg,' + c + ' 0 1.5px,transparent 1.5px 5px),repeating-linear-gradient(45deg,transparent 0 3px,rgba(255,255,255,.9) 3px 5px)'; break;
+            case 'zigzag': case 'zigzag-line': bg = 'linear-gradient(135deg,' + c + ' 25%,transparent 25%) -3px 0/6px 6px,linear-gradient(225deg,' + c + ' 25%,transparent 25%) -3px 0/6px 6px'; break;
+            default: bg = 'linear-gradient(135deg,' + c + ',transparent)';
+        }
+        elm.style.background = bg;
+    }
+
+    function spPatternsTab(ui, sstate, pane) {
+        var graph = ui.editor.graph, s = sstate.style || {};
+        var sketch = s.sketch == 1;
+        var list = ((sketch ? window.Editor.roughFillStyles : window.Editor.fillStyles) || []).filter(function (f) { return f && f.val; });
+        var color = spHex(s.fillColor, '#6c8ebf');
+        var grid = spEl('div', 'sp-grid');
+        grid.style.gridTemplateColumns = 'repeat(4,minmax(0,1fr))';
+        list.forEach(function (f) {
+            var t = spEl('div', 'sp-tile');
+            t.style.height = '30px';
+            t.style.background = '#fff';
+            var pic = spEl('div');
+            pic.style.cssText = 'position:absolute;left:0;top:0;right:0;bottom:0;';
+            spPatternCss(pic, f.val, color);
+            t.appendChild(pic);
+            var name = spEl('b', null, f.dispName || f.val);
+            name.style.cssText = 'position:relative;font-size:9px;background:rgba(255,255,255,.85);color:#222;padding:0 3px;border-radius:3px;';
+            t.appendChild(name);
+            if ((s.fillStyle || 'auto') === f.val) t.style.boxShadow = '0 0 0 2px #3fb7f0';
+            var keys = { fillStyle: f.val === 'auto' ? null : f.val };
+            t.title = (f.dispName || f.val) + ' fill — click, or drag onto a cell or a slot';
+            t.addEventListener('click', function () { spSetKeys(graph, graph.getSelectionCells(), keys); });
+            spDraggable(t, ui, function () { return { t: 'patch', keys: keys }; }, f.dispName || f.val, function (dot) { spPatternCss(dot, f.val, color); });
+            grid.appendChild(t);
+        });
+        pane.appendChild(grid);
+        var row = spEl('div', 'sp-row');
+        row.appendChild(spCheck('Sketch (hand-drawn: more patterns)', sketch, function (on) {
+            spSetKeys(graph, graph.getSelectionCells(), on ? { sketch: '1', curveFitting: '1', jiggle: '2' } : { sketch: null, curveFitting: null, jiggle: null });
+        }));
+        pane.appendChild(row);
+    }
+
+    function spHistoryTab(ui, sstate, pane) {
+        var graph = ui.editor.graph;
+        spPaged(pane, 'history', spHistory, 24, 8, function (h, i) {
+            var t = spEl('div', 'sp-tile');
+            spPaint(t, graph, h.style, h.kind);
+            t.appendChild(spEl('b', null, h.kind === 'edge' ? '' : String(i + 1)));
+            t.title = h.kind + ' style ' + (i + 1) + '\n' + h.style + '\n\nClick to apply · drag onto a cell, the canvas or a slot';
+            t.addEventListener('click', function () { spApplyPayload(ui, { t: 'style', style: h.style, kind: h.kind }, graph.getSelectionCells()); });
+            spDraggable(t, ui, function () { return { t: 'style', style: h.style, kind: h.kind }; }, h.kind + ' style', function (dot) { spPaint(dot, graph, h.style, h.kind === 'edge' ? 'node' : h.kind); });
+            return t;
+        }, 'Styles cells are given show up here: click one to give it to the selection again.');
+        if (spHistory.length) {
+            var clear = spEl('button', 'sp-btn');
+            clear.style.marginTop = '5px';
+            clear.appendChild(spIcon('trash', 13));
+            clear.appendChild(document.createTextNode('Clear history'));
+            clear.addEventListener('click', function () { spHistory = []; writeStored(SP_HISTORY_KEY, spHistory); spRefreshDeck(); });
+            pane.appendChild(clear);
+        }
+    }
+
+    var SP_TAB_BUILDERS = { fills: spFillsTab, styles: spStylesTab, palette: spPaletteTab, patterns: spPatternsTab, history: spHistoryTab };
+
+    // ---- the current selection --------------------------------------------------------------------------------------
+
+    function spSelectionCard(ui, sstate, panel) {
+        return spCard('selection', 'Current Selection', function (body) {
+            var graph = ui.editor.graph, model = graph.getModel();
+            var cells = graph.getSelectionCells();
+            var tabs = spEl('div', 'sp-tabs');
+            var ink = spEl('div', 'sp-ink');
+            ink.style.width = '50%';
+            tabs.appendChild(ink);
+            var pane = spEl('div', 'sp-pane');
+            body.appendChild(tabs);
+            body.appendChild(pane);
+            var which = spView.selTab === 'style' ? 'style' : 'selection';
+            [['selection', 'Selection'], ['style', 'Style']].forEach(function (t, i) {
+                var b = spEl('div', 'sp-tab' + (t[0] === which ? ' sp-on' : ''));
+                b.appendChild(spEl('b', null, t[1]));
+                b.addEventListener('click', function () { spView.selTab = t[0]; spSaveView(); ink.style.transform = 'translateX(' + i * 100 + '%)'; draw(t[0], true); });
+                tabs.appendChild(b);
+            });
+            ink.style.transition = 'none';
+            ink.style.transform = 'translateX(' + (which === 'style' ? 100 : 0) + '%)';
+            setTimeout(function () { ink.style.transition = ''; }, 0);
+
+            function draw(id, animate) {
+                Array.prototype.forEach.call(tabs.querySelectorAll('.sp-tab'), function (b, i) { b.classList.toggle('sp-on', (i === 1) === (id === 'style')); });
+                pane.innerHTML = '';
+                pane.className = 'sp-pane' + (animate ? ' sp-in' : '');
+                if (id === 'style') return drawStyle();
+                drawStage();
+            }
+
+            function drawStyle() {
+                var code = spEl('div', 'sp-code', cells.length === 1 ? (model.getStyle(cells[0]) || '(no style)').split(';').filter(Boolean).join(';\n') : cells.length + ' cells');
+                pane.appendChild(code);
+                var row = spEl('div', 'sp-row');
+                var edit = spEl('button', 'sp-btn');
+                edit.appendChild(spIcon('edit', 13));
+                edit.appendChild(document.createTextNode('Edit Style (Ctrl+E)'));
+                edit.addEventListener('click', function () { var a = ui.actions.get('editStyle'); if (a) a.funct(); });
+                row.appendChild(edit);
+                if (cells.length === 1) {
+                    var copy = spEl('button', 'sp-btn');
+                    copy.appendChild(spIcon('copy', 13));
+                    copy.appendChild(document.createTextNode('Copy'));
+                    copy.addEventListener('click', function () {
+                        guard('stylePanel.copy', function () { navigator.clipboard.writeText(model.getStyle(cells[0]) || ''); });
+                        copy.classList.add('sp-pop');
+                    });
+                    row.appendChild(copy);
+                }
+                pane.appendChild(row);
+            }
+
+            // The layout inspector: on the left a preview of the selection (connection points, faint arrows that nudge it)
+            // with rulers whose ends are the label spacing; on the right what the cell is and its spacing, margins,
+            // position and crop, every number draggable / scrollable / typeable; below, the preview's overlays.
+            function drawStage() {
+                var first = cells[0];
+                var single = cells.length === 1 && model.isVertex(first) ? first : null;
+                var cs = first ? (graph.getCurrentCellStyle(first) || {}) : {};
+                function set(keys) { spSetKeys(graph, graph.getSelectionCells(), keys); }
+                var base = num(cs, 'spacing', 2);
+                function sideValue(key) { return base + num(cs, key, 0); }
+                function setSide(key) { return function (v) { var k = {}; k[key] = v - base ? String(v - base) : null; set(k); }; }
+                function setMargin(key) { return function (v) { var k = {}; k[key] = v ? String(v) : null; set(k); }; }
+                var overlays = spView.selOverlays || (spView.selOverlays = { points: true });
+
+                var layout = spEl('div', 'sp-layout');
+                pane.appendChild(layout);
+                var stage = spEl('div', 'sp-stage');
+                var shot = spEl('div', 'sp-shot');
+                var host = spEl('div', 'sp-host');
+                var overlay = document.createElementNS(SVG_NS, 'svg');
+                overlay.setAttribute('class', 'sp-overlay');
+                stage.appendChild(shot);
+                layout.appendChild(stage);
+
+                // big faint arrows behind the shape: nudge the selection
+                [['up', 0, -1, 'left:50%;top:2px;margin-left:-11px'], ['down', 0, 1, 'left:50%;bottom:2px;margin-left:-11px'],
+                 ['left', -1, 0, 'left:2px;top:50%;margin-top:-11px'], ['right', 1, 0, 'right:2px;top:50%;margin-top:-11px']].forEach(function (n) {
+                    var b = spEl('div', 'sp-nudge');
+                    b.style.cssText += n[3];
+                    b.appendChild(spIcon(n[0], 18));
+                    b.title = 'Move ' + n[0] + ' by the grid size (Shift: 1px)';
+                    b.addEventListener('click', function (e) {
+                        var step = e.shiftKey ? 1 : graph.gridSize || 10;
+                        graph.moveCells(graph.getSelectionCells(), n[1] * step, n[2] * step);
+                    });
+                    shot.appendChild(b);
+                });
+                shot.appendChild(host);
+                shot.appendChild(overlay);
+
+                // a read-only copy of the selection, fitted to the box
+                var scratch = null, primary = null;
+                guard('stylePanel.preview', function () {
+                    scratch = new window.Graph(host, null, null, graph.getStylesheet());
+                    scratch.setEnabled(false);
+                    scratch.maxFitScale = 2;
+                    if (typeof scratch.setTooltips === 'function') scratch.setTooltips(false);
+                    var s = graph.view.scale, t = graph.view.translate;
+                    var sm = scratch.getModel();
+                    sm.beginUpdate();
+                    try {
+                        cells.slice(0, 50).forEach(function (cell) {
+                            var st = graph.view.getState(cell);
+                            if (!st) return;
+                            var copy = model.cloneCell(cell, true);
+                            var g = copy.geometry ? copy.geometry.clone() : new window.mxGeometry();
+                            if (model.isEdge(cell)) {
+                                var pts = (st.absolutePoints || []).filter(Boolean).map(function (p) { return new window.mxPoint(p.x / s - t.x, p.y / s - t.y); });
+                                if (pts.length < 2) return;
+                                g.sourcePoint = pts[0];
+                                g.targetPoint = pts[pts.length - 1];
+                                g.points = pts.slice(1, -1);
+                                g.relative = true;
+                            } else {
+                                g.x = st.x / s - t.x;
+                                g.y = st.y / s - t.y;
+                                g.relative = false;
+                            }
+                            copy.setGeometry(g);
+                            sm.add(scratch.getDefaultParent(), copy);
+                            if (cell === first) primary = copy;
+                        });
+                    } finally {
+                        sm.endUpdate();
+                    }
+                    panel.listeners.push({ destroy: function () { try { scratch.destroy(); } catch (e) { } } });
+                    setTimeout(function () {
+                        guard('stylePanel.fit', function () {
+                            scratch.fit(10);
+                            // fit() keeps the drawing at the top left: center it in the box
+                            var b = scratch.getGraphBounds(), v = scratch.view;
+                            if (b && b.width > 0) v.setTranslate(v.translate.x + ((host.clientWidth - b.width) / 2 - b.x) / v.scale,
+                                v.translate.y + ((host.clientHeight - b.height) / 2 - b.y) / v.scale);
+                        });
+                        guard('stylePanel.overlay', drawOverlay);
+                    }, 0);
+                });
+
+                /** The preview's overlays, in the scratch graph's coordinates: grid, stack margins, label spacing, connection points. */
+                function drawOverlay() {
+                    overlay.innerHTML = '';
+                    var st = scratch && primary ? scratch.view.getState(primary) : null;
+                    if (!st) return;
+                    var sc = scratch.view.scale, svg = '';
+                    var w = host.clientWidth, h = host.clientHeight;
+                    if (overlays.grid) {
+                        var step = Math.max(4, (graph.gridSize || 10) * sc);
+                        var ox = (scratch.view.translate.x * sc) % step, oy = (scratch.view.translate.y * sc) % step;
+                        for (var x = ox; x < w; x += step) svg += '<path d="M' + x + ' 0V' + h + '" stroke="rgba(128,128,128,.28)" stroke-width="1"/>';
+                        for (var y = oy; y < h; y += step) svg += '<path d="M0 ' + y + 'H' + w + '" stroke="rgba(128,128,128,.28)" stroke-width="1"/>';
+                    }
+                    if (model.isVertex(first)) {
+                        if (overlays.margins) {
+                            var mt = num(cs, 'marginTop', 0) + (/swimlane|table/.test(cs.shape || '') ? num(cs, 'startSize', 0) : 0);
+                            svg += '<rect x="' + (st.x + num(cs, 'marginLeft', 0) * sc) + '" y="' + (st.y + mt * sc) + '" width="' +
+                                Math.max(0, st.width - (num(cs, 'marginLeft', 0) + num(cs, 'marginRight', 0)) * sc) + '" height="' +
+                                Math.max(0, st.height - (mt + num(cs, 'marginBottom', 0)) * sc) + '" fill="rgba(240,140,0,.12)" stroke="#f08c00" stroke-dasharray="4 2"/>';
+                        }
+                        if (overlays.spacing) {
+                            var l = sideValue('spacingLeft') * sc, r = sideValue('spacingRight') * sc, t = sideValue('spacingTop') * sc, b = sideValue('spacingBottom') * sc;
+                            svg += '<rect x="' + (st.x + l) + '" y="' + (st.y + t) + '" width="' + Math.max(0, st.width - l - r) + '" height="' + Math.max(0, st.height - t - b) +
+                                '" fill="rgba(67,160,71,.12)" stroke="#43a047" stroke-dasharray="2 2"/>';
+                        }
+                        if (overlays.points) {
+                            (scratch.getAllConnectionConstraints(st, false) || []).forEach(function (c) {
+                                var p = scratch.getConnectionPoint(st, c);
+                                if (p) svg += '<path d="M' + (p.x - 3) + ' ' + (p.y - 3) + 'l6 6M' + (p.x + 3) + ' ' + (p.y - 3) + 'l-6 6" stroke="#3fb7f0" stroke-width="1.4"/>';
+                            });
+                        }
+                    }
+                    overlay.innerHTML = svg;
+                }
+
+                // the facts, on the right
+                var info = spEl('div', 'sp-info');
+                layout.appendChild(info);
+                var kind = !first ? '' : model.isEdge(first) ? 'Edge' : cs.shape === 'image' || cs.image ? 'Image' : spKind(graph, first) === 'label' ? 'Label' :
+                    model.getChildCount(first) > 0 || cs.container == 1 || cs.childLayout ? 'Container' : 'Node';
+                var title = spEl('div', 'sp-info-title', cells.length > 1 ? cells.length + ' cells · ' + kind : kind);
+                var label = first ? (graph.getLabel(first) || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : '';
+                if (label) title.title = label;
+                info.appendChild(title);
+                function pretty(name) {
+                    return String(name || '').split('.').pop().replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+                }
+                function line(key, content) {
+                    var row = spEl('div', 'sp-line');
+                    row.appendChild(spEl('span', 'sp-k', key));
+                    if (typeof content === 'string') row.appendChild(document.createTextNode(content)); else row.appendChild(content);
+                    info.appendChild(row);
+                    return row;
+                }
+                line('Shape', pretty(model.isEdge(first) ? (cs.edgeStyle || 'straight') + (cs.curved == 1 ? ' (curved)' : '')
+                    : /(^|;)text;/.test(model.getStyle(first) || '') ? 'text' : !cs.shape || cs.shape === 'label' || cs.shape === 'rectangle' ? (cs.rounded == 1 ? 'roundedRectangle' : 'rectangle') : cs.shape));
+                function sides(marks, keys, value, commit, what) {
+                    var box = spEl('span', 'sp-sides');
+                    keys.forEach(function (k, i) {
+                        var side = spEl('span', 'sp-side');
+                        side.appendChild(spEl('i', null, marks[i]));
+                        side.appendChild(spScrub(value(k), what + ' ' + k.replace(/^(spacing|margin)/, '').toLowerCase(), commit(k)));
+                        box.appendChild(side);
+                    });
+                    return box;
+                }
+                var SIDE_KEYS = ['Top', 'Bottom', 'Left', 'Right'];
+                line('Spacing', sides(['▲', '▼', '◀', '▶'], SIDE_KEYS.map(function (s) { return 'spacing' + s; }), sideValue, setSide, 'Label spacing'))
+                    .title = 'Space between the shape\'s edge and its label (spacing ' + base + ' plus each side\'s own)';
+                if (model.isVertex(first))
+                    line('Margin', sides(['△', '▽', '◁', '▷'], SIDE_KEYS.map(function (s) { return 'margin' + s; }), function (k) { return num(cs, k, 0); }, setMargin, 'Margin'))
+                        .title = 'Space between a container\'s edge and the shapes its stack layout places inside';
+                var geom = first && model.getGeometry(first);
+                var parent = first && model.getParent(first);
+                var position = !geom ? '' : geom.relative ? 'Relative' : model.isVertex(parent)
+                    ? 'In ' + (((graph.getLabel(parent) || '').replace(/<[^>]*>/g, ' ').trim()) || 'its container') : 'Absolute';
+                if (geom && !geom.relative && model.isVertex(first)) position += '  ' + Math.round(geom.x) + ', ' + Math.round(geom.y);
+                line('Position', position);
+                var crop = spEl('span', cs.clipPath ? 'sp-link' : 'sp-dim', cs.clipPath ? String(cs.clipPath).replace(/^inset\((.*)\)$/, '$1') : 'None');
+                if (kind === 'Image') {
+                    crop.classList.add('sp-link');
+                    crop.title = 'Crop the image';
+                    crop.addEventListener('click', function () { var a = ui.actions.get('crop'); if (a) a.funct(); });
+                }
+                line('Crop', crop);
+
+                var toggles = spEl('div', 'sp-tools sp-overlays');
+                [['spacingBox', 'spacing', 'Show the label spacing'], ['grid', 'grid', 'Show the grid'],
+                 ['stackLines', 'margins', 'Show the stack margins'], ['dice', 'points', 'Show the connection points']].forEach(function (o) {
+                    var b = spEl('button', 'sp-tool' + (overlays[o[1]] ? ' sp-on' : ''));
+                    b.type = 'button';
+                    b.title = o[2];
+                    b.appendChild(spIcon(o[0], 20));
+                    b.addEventListener('click', function () {
+                        overlays[o[1]] = !overlays[o[1]];
+                        spSaveView();
+                        b.classList.toggle('sp-on', !!overlays[o[1]]);
+                        b.classList.remove('sp-pop'); void b.offsetWidth; b.classList.add('sp-pop');
+                        guard('stylePanel.overlay', drawOverlay);
+                    });
+                    toggles.appendChild(b);
+                });
+                info.appendChild(toggles);
+
+                if (!single) return;
+                var geo = model.getGeometry(single);
+                if (!geo) return;
+
+                // the rulers: the size in the middle (drag the grip), the label spacing at the ends
+                function ruler(horizontal) {
+                    var r = spEl('div', 'sp-ruler ' + (horizontal ? 'sp-rw' : 'sp-rh'));
+                    var ends = horizontal ? ['spacingLeft', 'spacingRight'] : ['spacingTop', 'spacingBottom'];
+                    var mid = spEl('div', 'sp-rmid');
+                    var text = spEl('span', null, Math.round(horizontal ? geo.width : geo.height) + 'px');
+                    mid.appendChild(spEl('i'));
+                    mid.appendChild(text);
+                    mid.appendChild(spEl('i'));
+                    var grip = spEl('div', 'sp-grip');
+                    grip.title = 'Drag to change the ' + (horizontal ? 'width' : 'height') + ' (Alt: ignore the grid)';
+                    mid.appendChild(grip);
+                    r.appendChild(spScrub(sideValue(ends[0]), 'Label spacing ' + ends[0].substring(7).toLowerCase(), setSide(ends[0]), !horizontal));
+                    r.appendChild(mid);
+                    r.appendChild(spScrub(sideValue(ends[1]), 'Label spacing ' + ends[1].substring(7).toLowerCase(), setSide(ends[1]), !horizontal));
+                    stage.appendChild(r);
+
+                    var start = null;
+                    grip.addEventListener('pointerdown', function (e) {
+                        if (e.button !== 0) return;
+                        start = { x: e.clientX, y: e.clientY, size: horizontal ? geo.width : geo.height, value: null };
+                        grip.setPointerCapture(e.pointerId);
+                        grip.classList.add('sp-live');
+                        e.preventDefault();
+                    });
+                    grip.addEventListener('pointermove', function (e) {
+                        if (!start) return;
+                        var d = horizontal ? e.clientX - start.x : e.clientY - start.y;
+                        var v = Math.max(4, start.size + d);
+                        if (graph.isGridEnabled() && !e.altKey) v = Math.max(graph.gridSize, graph.snap(v));
+                        start.value = v;
+                        text.textContent = Math.round(v) + 'px';
+                        shot.style.transform = horizontal ? 'scaleX(' + Math.max(0.2, Math.min(3, v / start.size)) + ')' : 'scaleY(' + Math.max(0.2, Math.min(3, v / start.size)) + ')';
+                    });
+                    function finish() {
+                        if (!start) return;
+                        var v = start.value;
+                        start = null;
+                        grip.classList.remove('sp-live');
+                        if (v === null || v === (horizontal ? geo.width : geo.height)) { shot.style.transform = ''; return; }
+                        var g = geo.clone();
+                        if (horizontal) g.width = v; else g.height = v;
+                        model.beginUpdate();
+                        try { model.setGeometry(single, g); } finally { model.endUpdate(); }
+                        spFlash(graph, [single]);
+                    }
+                    grip.addEventListener('pointerup', finish);
+                    grip.addEventListener('pointercancel', finish);
+                }
+                ruler(true);
+                ruler(false);
+            }
+
+            draw(which, false);
+        }, {
+            short: 'Selection',
+            // folded: what is selected and its size
+            compact: function (body) {
+                var graph = ui.editor.graph, model = graph.getModel(), cells = graph.getSelectionCells();
+                var line = spEl('div', 'sp-sel-line');
+                var name = cells.length === 1 ? (graph.getLabel(cells[0]) || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() || '(no label)' : cells.length + ' cells';
+                line.appendChild(spEl('b', null, name));
+                var geo = cells.length === 1 && model.isVertex(cells[0]) ? model.getGeometry(cells[0]) : null;
+                var box = !geo && cells.length > 1 ? graph.getBoundingBoxFromGeometry(cells) : null;
+                var size = geo || box;
+                if (size) line.appendChild(spEl('span', null, Math.round(size.width) + ' × ' + Math.round(size.height) + ' px'));
+                body.appendChild(line);
+            }
+        });
+    }
+
+    // ---- flags, label, layout ---------------------------------------------------------------------------------------
+
+    function spFlagsCard(ui, sstate) {
+        return spCard('flags', 'Flags', function (body) {
+            var graph = ui.editor.graph, s = sstate.style || {};
+            var vertices = (sstate.vertices || []).length > 0;
+            function set(keys) { spSetKeys(graph, graph.getSelectionCells(), keys); }
+            var flags = spEl('div', 'sp-flags');
+            [
+                ['noLine', 'No line', s.strokeColor === 'none', { strokeColor: 'none' }, { strokeColor: null }, true],
+                ['noFill', 'No fill', s.fillColor === 'none', { fillColor: 'none' }, { fillColor: null }, vertices],
+                ['noLabel', 'No label', s.noLabel == 1, { noLabel: '1' }, { noLabel: null }, true],
+                ['rounded', 'Rounded', s.rounded == 1, { rounded: '1' }, { rounded: '0' }, true],
+                ['dashBox', 'Dashed', s.dashed == 1, { dashed: '1' }, { dashed: null }, true],
+                ['shadow', 'Shadow', s.shadow == 1, { shadow: '1' }, { shadow: null }, true],
+                ['sketch', 'Sketch', s.sketch == 1, { sketch: '1', curveFitting: '1', jiggle: '2' }, { sketch: null, curveFitting: null, jiggle: null }, true],
+                ['glass', 'Glass', s.glass == 1, { glass: '1' }, { glass: null }, vertices]
+            ].forEach(function (f) {
+                if (!f[5]) return;
+                var b = spEl('div', 'sp-flag' + (f[2] ? ' sp-on' : ''));
+                b.appendChild(spIcon(f[0], 18));
+                b.appendChild(document.createTextNode(f[1]));
+                b.title = f[1] + (f[2] ? ' (on)' : '');
+                b.addEventListener('click', function () { b.classList.add('sp-pop'); set(f[2] ? f[4] : f[3]); });
+                flags.appendChild(b);
+            });
+            body.appendChild(flags);
+
+            body.appendChild(spEl('div', 'sp-h', 'Shadow'));
+            var shadow = spEl('div', 'sp-checks sp-two');
+            shadow.appendChild(spCheck('Shape', s.shadow == 1, function (on) { set({ shadow: on ? '1' : null }); }));
+            shadow.appendChild(spCheck('Text', s.textShadow == 1, function (on) { set({ textShadow: on ? '1' : null }); }));
+            body.appendChild(shadow);
+
+            if (vertices) {
+                body.appendChild(spEl('div', 'sp-h', s.image ? 'Image' : 'Resizing'));
+                var res = spEl('div', 'sp-checks sp-two');
+                res.appendChild(spCheck('Fixed aspect', s.aspect === 'fixed', function (on) { set({ aspect: on ? 'fixed' : null }); }, 'Keeps the proportions when resized'));
+                if (s.image) res.appendChild(spCheck('Image keeps aspect', s.imageAspect != 0, function (on) { set({ imageAspect: on ? null : '0' }); }));
+                res.appendChild(spCheck('Locked', s.locked == 1, function (on) { set({ locked: on ? '1' : null }); }, 'It can\'t be selected by clicking, moved or deleted'));
+                body.appendChild(res);
+            }
+        }, {
+            // folded: the same switches as checkboxes, saying what is there (Label, Fill, Edge) rather than what is not
+            compact: function (body) {
+                var graph = ui.editor.graph, s = sstate.style || {};
+                var vertices = (sstate.vertices || []).length > 0;
+                function set(keys) { spSetKeys(graph, graph.getSelectionCells(), keys); }
+                function check(label, on, keys, offKeys, indent, title) {
+                    var c = spCheck(label, on, function (v) { set(v ? keys : offKeys); }, title);
+                    if (indent) c.classList.add('sp-indent');
+                    return c;
+                }
+                var grid = spEl('div', 'sp-cchecks');
+                var hasFill = vertices && s.fillColor !== 'none';
+                [
+                    check('Label', s.noLabel != 1, { noLabel: null }, { noLabel: '1' }),
+                    check('Shadow', s.textShadow == 1, { textShadow: '1' }, { textShadow: null }, true, 'Text shadow'),
+                    vertices && check('Fill', hasFill, { fillColor: spView.lastFill || 'default' }, { fillColor: 'none' }),
+                    vertices && check('Gradient', hasFill && !!s.gradientColor && s.gradientColor !== 'none', { gradientColor: '#7ea6e0' }, { gradientColor: null }, true),
+                    check('Shadow', s.shadow == 1, { shadow: '1' }, { shadow: null }, true, 'Shape shadow'),
+                    check('Edge', s.strokeColor !== 'none', { strokeColor: null }, { strokeColor: 'none' }, false, 'The line around it'),
+                    check('Rounded', s.rounded == 1, { rounded: '1' }, { rounded: '0' }),
+                    check('Dashed', s.dashed == 1, { dashed: '1' }, { dashed: null }),
+                    check('Sketch', s.sketch == 1, { sketch: '1', curveFitting: '1', jiggle: '2' }, { sketch: null, curveFitting: null, jiggle: null }),
+                    vertices && check('Glass', s.glass == 1, { glass: '1' }, { glass: null })
+                ].forEach(function (c) { if (c) grid.appendChild(c); });
+                body.appendChild(grid);
+            }
+        });
+    }
+
+    function spLabelCard(ui, sstate) {
+        return spCard('label', 'Label', function (body) {
+            var graph = ui.editor.graph, s = sstate.style || {};
+            var fs = parseInt(s.fontStyle || 0, 10) || 0;
+            var mx = window.mxConstants;
+            function set(keys) { spSetKeys(graph, graph.getSelectionCells(), keys); }
+            function bit(b) {
+                return function () { graph.getModel().beginUpdate(); try { graph.toggleCellStyleFlags(mx.STYLE_FONTSTYLE, b); } finally { graph.getModel().endUpdate(); } };
+            }
+            function styled(text, css) { var span = spEl('span', null, text); span.style.cssText = css; return span; }
+            var checks = spEl('div', 'sp-checks sp-two');
+            checks.appendChild(spCheck('Hide', s.noLabel == 1, function (on) { set({ noLabel: on ? '1' : null }); }));
+            checks.appendChild(spCheck('Movable', s.movableLabel != 0, function (on) { set({ movableLabel: on ? null : '0' }); }));
+            checks.appendChild(spCheck('Vertical', s.horizontal == 0, function (on) { set({ horizontal: on ? '0' : null }); }));
+            checks.appendChild(spCheck(styled('Bold', 'font-weight:bold'), fs & 1, bit(1)));
+            checks.appendChild(spCheck(styled('Italic', 'font-style:italic'), fs & 2, bit(2)));
+            checks.appendChild(spCheck(styled('Underline', 'text-decoration:underline'), fs & 4, bit(4)));
+            checks.appendChild(spCheck(styled('Strike', 'text-decoration:line-through'), fs & 8, bit(8)));
+            checks.appendChild(spCheck('Wrap', s.whiteSpace === 'wrap', function (on) { set({ whiteSpace: on ? 'wrap' : null }); }));
+            checks.appendChild(spCheck('Formatted', s.html == 1, function () { var a = ui.actions.get('formattedText'); if (a) a.funct(); }));
+            body.appendChild(checks);
+
+            var aligns = spEl('div', 'sp-aligns');
+            function alignGrid(title, hKey, vKey, hVal, vVal, hs, vs) {
+                var box = spEl('div');
+                box.appendChild(spEl('div', 'sp-h', title));
+                var grid = spEl('div', 'sp-align');
+                vs.forEach(function (v) {
+                    hs.forEach(function (h) {
+                        var dot = spEl('i', h === hVal && v === vVal ? 'sp-on' : '');
+                        dot.title = title + ': ' + v + ' ' + h;
+                        dot.addEventListener('click', function () {
+                            var keys = {};
+                            keys[hKey] = h === 'center' ? null : h;
+                            keys[vKey] = v === 'middle' ? null : v;
+                            if (hKey === 'labelPosition') { keys.align = h === 'left' ? 'right' : h === 'right' ? 'left' : null; keys.verticalAlign = v === 'top' ? 'bottom' : v === 'bottom' ? 'top' : null; }
+                            set(keys);
+                        });
+                        grid.appendChild(dot);
+                    });
+                });
+                box.appendChild(grid);
+                aligns.appendChild(box);
+            }
+            alignGrid('Align', 'align', 'verticalAlign', s.align || 'center', s.verticalAlign || 'middle', ['left', 'center', 'right'], ['top', 'middle', 'bottom']);
+            alignGrid('Position', 'labelPosition', 'verticalLabelPosition', s.labelPosition || 'center', s.verticalLabelPosition || 'middle', ['left', 'center', 'right'], ['top', 'middle', 'bottom']);
+            var font = spEl('div');
+            font.appendChild(spEl('div', 'sp-h', 'Text'));
+            var fr = spEl('div', 'sp-row');
+            fr.appendChild(spColorSwatch('T', s.fontColor, 'Text color', function (v) { set({ fontColor: v }); }));
+            var size = spEl('input', 'sp-text');
+            size.type = 'number';
+            size.min = '4';
+            size.style.width = '42px';
+            size.style.flex = '0 0 42px';
+            size.value = s.fontSize || 12;
+            size.title = 'Font size';
+            size.addEventListener('change', function () { if (size.value) set({ fontSize: size.value }); });
+            size.addEventListener('keydown', function (e) { e.stopPropagation(); });
+            fr.appendChild(size);
+            font.appendChild(fr);
+            aligns.appendChild(font);
+            body.appendChild(aligns);
+        }, {
+            compact: function (body) {
+                var graph = ui.editor.graph, s = sstate.style || {};
+                var fs = parseInt(s.fontStyle || 0, 10) || 0;
+                function set(keys) { spSetKeys(graph, graph.getSelectionCells(), keys); }
+                function bit(b) {
+                    return function () { graph.getModel().beginUpdate(); try { graph.toggleCellStyleFlags(window.mxConstants.STYLE_FONTSTYLE, b); } finally { graph.getModel().endUpdate(); } };
+                }
+                var checks = spEl('div', 'sp-checks');
+                checks.appendChild(spCheck('Shown', s.noLabel != 1, function (on) { set({ noLabel: on ? null : '1' }); }));
+                checks.appendChild(spCheck('Bold', fs & 1, bit(1)));
+                checks.appendChild(spCheck('Italic', fs & 2, bit(2)));
+                checks.appendChild(spCheck('Wrap', s.whiteSpace === 'wrap', function (on) { set({ whiteSpace: on ? 'wrap' : null }); }));
+                checks.appendChild(spCheck('Underline', fs & 4, bit(4)));
+                checks.appendChild(spCheck('Vertical', s.horizontal == 0, function (on) { set({ horizontal: on ? '0' : null }); }));
+                body.appendChild(checks);
+            }
+        });
+    }
+
+    function spLayoutCard(ui, sstate) {
+        return spCard('layout', 'Layout', function (body) {
+            var graph = ui.editor.graph, s = sstate.style || {};
+            function set(keys) { spSetKeys(graph, graph.getSelectionCells(), keys); }
+            var current = s.childLayout === 'stackLayout' ? (s.horizontalStack == 0 ? 'v' : 'h') : s.childLayout === 'treeLayout' ? 'tree' : s.childLayout === 'flowLayout' ? 'flow' : 'none';
+            var h = spEl('div', 'sp-h', 'Child layout');
+            h.title = 'Lays out the shapes inside it';
+            body.appendChild(h);
+            var radios = spEl('div', 'sp-checks sp-two');
+            var group = 'sp-layout-' + Date.now();
+            [['none', 'None', { childLayout: null, horizontalStack: null }],
+             ['h', 'Stack →', { childLayout: 'stackLayout', horizontalStack: '1', resizeParent: '1', container: '1' }],
+             ['v', 'Stack ↓', { childLayout: 'stackLayout', horizontalStack: '0', resizeParent: '1', container: '1' }],
+             ['tree', 'Tree', { childLayout: 'treeLayout', horizontalStack: null, container: '1' }],
+             ['flow', 'Flow', { childLayout: 'flowLayout', horizontalStack: null, container: '1' }]].forEach(function (o) {
+                radios.appendChild(spRadio(group, o[1], current === o[0], function () { set(o[2]); }));
+            });
+            body.appendChild(radios);
+            body.appendChild(spEl('div', 'sp-h', 'Auto-resize to fit children'));
+            var checks = spEl('div', 'sp-checks sp-two');
+            checks.appendChild(spCheck('Resize to fit', s.resizeParent != 0 && current !== 'none', function (on) { set({ resizeParent: on ? '1' : '0' }); }));
+            checks.appendChild(spCheck('Only grow', s.resizeParentMax != 0 && current !== 'none', function (on) { set({ resizeParentMax: on ? null : '0' }); }));
+            checks.appendChild(spCheck('Stretch last',s.resizeLast == 1, function (on) { set({ resizeLast: on ? '1' : null }); }));
+            checks.appendChild(spCheck('Container', s.container == 1, function (on) { set({ container: on ? '1' : null }); }));
+            body.appendChild(checks);
+        }, {
+            compact: function (body) {
+                var graph = ui.editor.graph, s = sstate.style || {};
+                function set(keys) { spSetKeys(graph, graph.getSelectionCells(), keys); }
+                var current = s.childLayout === 'stackLayout' ? (s.horizontalStack == 0 ? 'v' : 'h') : s.childLayout || 'none';
+                var row = spEl('div', 'sp-row');
+                row.style.margin = '0';
+                row.appendChild(spSelect([['none', 'No layout'], ['h', 'Stack →'], ['v', 'Stack ↓'], ['treeLayout', 'Tree'], ['flowLayout', 'Flow']], current, 'Child layout', function (v) {
+                    set(v === 'none' ? { childLayout: null, horizontalStack: null }
+                        : v === 'h' || v === 'v' ? { childLayout: 'stackLayout', horizontalStack: v === 'h' ? '1' : '0', resizeParent: '1', container: '1' }
+                        : { childLayout: v, horizontalStack: null, container: '1' });
+                }));
+                row.appendChild(spCheck('Fit', s.resizeParent != 0 && current !== 'none', function (on) { set({ resizeParent: on ? '1' : '0' }); }, 'Resize to fit the children'));
+                row.appendChild(spCheck('Container', s.container == 1, function (on) { set({ container: on ? '1' : null }); }));
+                body.appendChild(row);
+            }
+        });
+    }
+
+    /** draw.io's own Style tab content, folded into a card (kept, not rebuilt, so its listeners stay). */
+    function spNativeCard(nodes) {
+        return spCard('native', 'draw.io', null, {
+            folded: { get: function () { return !spView.nativeOpen; }, set: function (v) { spView.nativeOpen = !v; } },
+            keep: function (body, folded) {
+                if (!body._filled) {
+                    body._filled = true;
+                    body.classList.add('sp-native-body');
+                    body.style.padding = '0';
+                    var line = spEl('div', 'sp-folded-line', 'draw.io\'s own controls …');
+                    line.style.padding = '4px 6px';
+                    body.appendChild(line);
+                    body._line = line;
+                    nodes.forEach(function (n) { body.appendChild(n); });
+                }
+                body._line.style.display = folded ? '' : 'none';
+                nodes.forEach(function (n) { n.style.display = folded ? 'none' : ''; });
+            }
+        });
+    }
+
+    // ---- the toolbox (Arrange tab) ----------------------------------------------------------------------------------
+
+    function spToolbox(ui, sstate) {
+        var graph = ui.editor.graph, mx = window.mxConstants, s = sstate.style || {};
+        var fs = parseInt(s.fontStyle || 0, 10) || 0;
+        function sel() { return graph.getSelectionCells(); }
+        function action(name) {
+            return {
+                run: function () { var a = ui.actions.get(name); if (a) a.funct(); },
+                enabled: function () { var a = ui.actions.get(name); return !!a && a.isEnabled() !== false; }
+            };
+        }
+        function keys(k, on) { return { run: function () { spSetKeys(graph, sel(), k); }, on: on }; }
+        function flag(bit, command) {
+            return {
+                run: function () {
+                    if (graph.isEditing()) document.execCommand(command, false, null);
+                    else { graph.getModel().beginUpdate(); try { graph.toggleCellStyleFlags(mx.STYLE_FONTSTYLE, bit); } finally { graph.getModel().endUpdate(); } }
+                },
+                on: (fs & bit) !== 0
+            };
+        }
+        function heading(level, size) {
+            return {
+                run: function () {
+                    if (graph.isEditing()) document.execCommand('formatBlock', false, '<h' + level + '>');
+                    else spUpdate(graph, sel(), function (c, st) {
+                        st = window.mxUtils.setStyle(st, 'fontSize', size);
+                        var f = (parseInt(graph.getCurrentCellStyle(c).fontStyle || 0, 10) || 0) | 1;
+                        return window.mxUtils.setStyle(st, 'fontStyle', f);
+                    });
+                },
+                on: !graph.isEditing() && String(s.fontSize) === String(size)
+            };
+        }
+        function fn(f) { return { run: f }; }
+        function toggle(key) { return { run: function () { graph.getModel().beginUpdate(); try { graph.toggleCellStyles(key, false, sel()); } finally { graph.getModel().endUpdate(); } }, on: s[key] == 1 }; }
+        var edgeSel = (sstate.edges || []).length > 0;
+
+        return [
+            ['text', 'Text / Label', [
+                ['bold', 'Bold', flag(1, 'bold')], ['italic', 'Italic', flag(2, 'italic')], ['underline', 'Underline', flag(4, 'underline')],
+                ['strike', 'Strikethrough', flag(8, 'strikeThrough')], ['sup', 'Superscript (Ctrl+.)', action('superscript')], ['sub', 'Subscript (Ctrl+,)', action('subscript')],
+                ['code', 'Formatted text (HTML)', action('formattedText')],
+                ['h1', 'Heading 1', heading(1, 28)], ['h2', 'Heading 2', heading(2, 22)], ['h3', 'Heading 3', heading(3, 18)], ['h4', 'Heading 4', heading(4, 15)],
+                ['fontDown', 'Smaller text (Ctrl+Shift+−)', action('decreaseFontSize')], ['fontUp', 'Bigger text (Ctrl+Shift+Plus)', action('increaseFontSize')],
+                ['wrap', 'Word wrap', action('wordWrap')],
+                ['alignL', 'Align left', keys({ align: 'left' }, s.align === 'left')], ['alignC', 'Center', keys({ align: null }, !s.align || s.align === 'center')],
+                ['alignR', 'Align right', keys({ align: 'right' }, s.align === 'right')],
+                ['justify', 'Justify (while editing)', fn(function () { if (graph.isEditing()) document.execCommand('justifyFull', false, null); else spToast(ui, 'Justify works while editing the text', 'warn'); })],
+                ['noLabel', 'Hide the label', keys({ noLabel: s.noLabel == 1 ? null : '1' }, s.noLabel == 1)],
+                ['clear', 'Clear formatting', action('removeFormat')]
+            ]],
+            ['line', 'Line / Edge', [
+                ['straight', 'Straight', keys({ edgeStyle: 'none', curved: null, elbow: null }, edgeSel && (!s.edgeStyle || s.edgeStyle === 'none'))],
+                ['ortho', 'Orthogonal', keys({ edgeStyle: 'orthogonalEdgeStyle', curved: null, elbow: null }, s.edgeStyle === 'orthogonalEdgeStyle' && s.curved != 1)],
+                ['curved', 'Curved', keys({ edgeStyle: 'orthogonalEdgeStyle', curved: '1', elbow: null }, s.curved == 1)],
+                ['elbowH', 'Elbow, horizontal', keys({ edgeStyle: 'elbowEdgeStyle', elbow: null, curved: null }, s.edgeStyle === 'elbowEdgeStyle' && s.elbow !== 'vertical')],
+                ['elbowV', 'Elbow, vertical', keys({ edgeStyle: 'elbowEdgeStyle', elbow: 'vertical', curved: null }, s.edgeStyle === 'elbowEdgeStyle' && s.elbow === 'vertical')],
+                ['entity', 'Entity relation', keys({ edgeStyle: 'entityRelationEdgeStyle', curved: null, elbow: null }, s.edgeStyle === 'entityRelationEdgeStyle')],
+                ['waypoints', 'Clear waypoints', action('clearWaypoints')],
+                ['solid', 'Solid', action('solid')], ['dashed', 'Dashed', action('dashed')], ['dotted', 'Dotted', action('dotted')],
+                ['w1', 'Thin line', keys({ strokeWidth: null }, !s.strokeWidth || s.strokeWidth == 1)], ['w2', 'Medium line', keys({ strokeWidth: '2' }, s.strokeWidth == 2)],
+                ['w4', 'Thick line', keys({ strokeWidth: '4' }, s.strokeWidth == 4)], ['noLine', 'No line', keys({ strokeColor: s.strokeColor === 'none' ? null : 'none' }, s.strokeColor === 'none')],
+                ['arrNone', 'No arrows', keys({ startArrow: 'none', endArrow: 'none' }, edgeSel && s.endArrow === 'none' && (!s.startArrow || s.startArrow === 'none'))],
+                ['arrEnd', 'Arrow at the end', keys({ startArrow: 'none', endArrow: 'classic' }, edgeSel && s.endArrow !== 'none' && (!s.startArrow || s.startArrow === 'none'))],
+                ['arrBoth', 'Arrows at both ends', keys({ startArrow: 'classic', endArrow: 'classic' }, edgeSel && s.startArrow && s.startArrow !== 'none' && s.endArrow !== 'none')]
+            ]],
+            ['transform', 'Transform', [
+                ['group', 'Group (Ctrl+G)', action('group')], ['ungroup', 'Ungroup (Ctrl+Shift+U)', action('ungroup')],
+                ['flipH', 'Flip horizontally', toggle('flipH')], ['flipV', 'Flip vertically', toggle('flipV')],
+                ['turn', 'Turn 90°', fn(function () { graph.turnShapes(sel()); })],
+                ['front', 'To front (Ctrl+Shift+F)', action('toFront')], ['back', 'To back (Ctrl+Shift+B)', action('toBack')],
+                ['dup', 'Duplicate (Ctrl+D)', action('duplicate')], ['lock', 'Lock / unlock', action('lockUnlock')], ['autosize', 'Autosize', action('autosize')],
+                ['rounded', 'Rounded', toggle('rounded')], ['shadow', 'Shadow', toggle('shadow')], ['sketch', 'Sketch', toggle('sketch')], ['glass', 'Glass', toggle('glass')]
+            ]],
+            ['layout', 'Layout', [
+                ['alL', 'Align left', action('alignCellsLeft')], ['alC', 'Align center', action('alignCellsCenter')], ['alR', 'Align right', action('alignCellsRight')],
+                ['alT', 'Align top', action('alignCellsTop')], ['alM', 'Align middle', action('alignCellsMiddle')], ['alB', 'Align bottom', action('alignCellsBottom')],
+                ['distH', 'Distribute horizontally', action('distributeHorizontal')], ['distV', 'Distribute vertically', action('distributeVertical')]
+            ]],
+            ['view', 'View', [
+                ['zoomIn', 'Zoom in', action('zoomIn')], ['zoomOut', 'Zoom out', action('zoomOut')], ['fit', 'Fit the window', action('fitWindow')],
+                ['actual', 'Reset the view', action('resetView')], ['grid', 'Grid', action('grid')], ['outline', 'Outline', action('outline')],
+                ['layers', 'Layers', action('layers')], ['page', 'Page view', action('pageView')]
+            ]]
+        ];
+    }
+
+    var SP_SHAPES = [
+        ['rounded=0;whiteSpace=wrap;html=1;', 120, 60, 'Rectangle'], ['rounded=1;whiteSpace=wrap;html=1;', 120, 60, 'Rounded rectangle'],
+        ['ellipse;whiteSpace=wrap;html=1;', 120, 80, 'Ellipse'], ['ellipse;whiteSpace=wrap;html=1;aspect=fixed;', 80, 80, 'Circle'],
+        ['whiteSpace=wrap;html=1;aspect=fixed;', 80, 80, 'Square'], ['rhombus;whiteSpace=wrap;html=1;', 80, 80, 'Diamond'],
+        ['shape=hexagon;perimeter=hexagonPerimeter2;whiteSpace=wrap;html=1;fixedSize=1;', 120, 80, 'Hexagon'], ['triangle;whiteSpace=wrap;html=1;', 60, 80, 'Triangle'],
+        ['shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;fixedSize=1;', 120, 60, 'Parallelogram'],
+        ['shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;fixedSize=1;', 120, 60, 'Trapezoid'],
+        ['shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;', 60, 80, 'Cylinder'],
+        ['ellipse;shape=cloud;whiteSpace=wrap;html=1;', 120, 80, 'Cloud'], ['shape=document;whiteSpace=wrap;html=1;boundedLbl=1;', 120, 80, 'Document'],
+        ['shape=process;whiteSpace=wrap;html=1;backgroundOutline=1;', 120, 60, 'Process'], ['shape=note;whiteSpace=wrap;html=1;backgroundOutline=1;darkOpacity=0.05;', 80, 100, 'Note'],
+        ['shape=card;whiteSpace=wrap;html=1;', 80, 100, 'Card'], ['shape=step;perimeter=stepPerimeter;whiteSpace=wrap;html=1;fixedSize=1;', 120, 80, 'Step'],
+        ['shape=callout;whiteSpace=wrap;html=1;perimeter=calloutPerimeter;', 120, 80, 'Callout'],
+        ['shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;', 30, 60, 'Actor'],
+        ['text;html=1;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;', 60, 30, 'Text']
+    ];
+
+    function spToolboxPanel(ui, sstate) {
+        var root = spEl('div', 'sp-root');
+        function tools(body, items) {
+            var grid = spEl('div', 'sp-tools');
+            items.forEach(function (t) {
+                var spec = t[2];
+                var b = spEl('button', 'sp-tool' + (spec.on ? ' sp-on' : ''));
+                b.type = 'button';
+                b.title = t[1];
+                b.setAttribute('aria-label', t[1]);
+                b.appendChild(spIcon(t[0], 18));
+                if (spec.enabled && !guard('toolbox.enabled', spec.enabled)) b.disabled = true;
+                b.addEventListener('mousedown', function (e) { e.preventDefault(); }); // keeps the text editor's selection
+                b.addEventListener('click', function () {
+                    b.classList.remove('sp-pop'); void b.offsetWidth; b.classList.add('sp-pop');
+                    guard('toolbox.' + t[0], spec.run);
+                });
+                grid.appendChild(b);
+            });
+            body.appendChild(grid);
+        }
+
+        // folded, a group keeps its first two rows
+        spToolbox(ui, sstate).forEach(function (group) {
+            root.appendChild(spCard('tools-' + group[0], group[1], function (body) { tools(body, group[2]); }, {
+                inkRail: group[0] === 'transform',
+                compact: function (body) { tools(body, group[2].slice(0, 14)); }
+            }));
+        });
+
+        function shapes(body, list) {
+            var box = spEl('div', 'sp-shapes');
+            list.forEach(function (sh) {
+                var item = guard('toolbox.shape', function () {
+                    return ui.sidebar.createVertexTemplate(sh[0], sh[1], sh[2], sh[3] === 'Text' ? 'Text' : '', sh[3], true, false, true);
+                });
+                if (item) box.appendChild(item);
+            });
+            body.appendChild(box);
+        }
+
+        if (ui.sidebar && typeof ui.sidebar.createVertexTemplate === 'function')
+            root.appendChild(spCard('tools-shapes', 'Shapes', function (body) {
+                shapes(body, SP_SHAPES);
+                body.appendChild(spEl('div', 'sp-hint', 'Click to add, or drag onto the canvas (onto a shape to connect it).'));
+            }, { compact: function (body) { shapes(body, SP_SHAPES.slice(0, 8)); } }));
+
+        root.appendChild(spCard('tools-presets', 'Presets', function (body) {
+            body.appendChild(spSlotBar(ui).root);
+        }, { compact: function (body) { body.appendChild(spSlotBar(ui).root); } }));
+        return root;
+    }
+
+    // ---- installing the panels --------------------------------------------------------------------------------------
+
+    function buildStylePanel(panel) {
+        var ui = panel.editorUi;
+        var sstate = ui.getSelectionState() || {};
+        var root = spEl('div', 'sp-root');
+        root.appendChild(spSlotsCard(ui));
+        root.appendChild(spDeckCard(ui, sstate));
+        root.appendChild(spSelectionCard(ui, sstate, panel));
+        root.appendChild(spFlagsCard(ui, sstate));
+        if (sstate.containsLabel || (sstate.cells || []).some(function (c) { return !ui.editor.graph.getModel().isEdge(c) || ui.editor.graph.getLabel(c); }))
+            root.appendChild(spLabelCard(ui, sstate));
+        if ((sstate.vertices || []).length > 0) root.appendChild(spLayoutCard(ui, sstate));
+        return root;
+    }
+
+    function installStylePanels(ui) {
+        if (options.stylePanels === false) return;
+        installStylePanelCss();
+        spCurrentUi = ui;
+
+        var StyleFormatPanel = window.StyleFormatPanel;
+        if (!StyleFormatPanel || !StyleFormatPanel.prototype.init) throw new Error('StyleFormatPanel.prototype.init not found');
+        var init = StyleFormatPanel.prototype.init;
+        StyleFormatPanel.prototype.init = function () {
+            init.apply(this, arguments);
+            var panel = this;
+            guard('stylePanel', function () {
+                var sstate = panel.editorUi.getSelectionState();
+                if (!sstate || !sstate.cells || !sstate.cells.length) return;
+                // draw.io's own sections go into a folded card; Silo's Properties stays where it is, last
+                var natives = Array.prototype.filter.call(panel.container.childNodes, function (n) {
+                    return n.nodeType === 1 && !n.classList.contains('silo-props-root');
+                });
+                natives.forEach(function (n) { n.remove(); });
+                var root = buildStylePanel(panel);
+                if (natives.length) root.appendChild(spNativeCard(natives));
+                panel.container.insertBefore(root, panel.container.firstChild);
+            });
+        };
+
+        var ArrangePanel = window.ArrangePanel;
+        if (ArrangePanel && ArrangePanel.prototype.init) {
+            var arrangeInit = ArrangePanel.prototype.init;
+            ArrangePanel.prototype.init = function () {
+                arrangeInit.apply(this, arguments);
+                var panel = this;
+                guard('toolbox', function () {
+                    var sstate = panel.editorUi.getSelectionState() || {};
+                    panel.container.insertBefore(spToolboxPanel(panel.editorUi, sstate), panel.container.firstChild);
+                });
+            };
+        }
+
+        // nothing selected: the slots above the default style (to store it, and to make a slot the default)
+        var DiagramStylePanel = window.DiagramStylePanel;
+        if (DiagramStylePanel && DiagramStylePanel.prototype.init) {
+            var styleInit = DiagramStylePanel.prototype.init;
+            DiagramStylePanel.prototype.init = function () {
+                styleInit.apply(this, arguments);
+                var panel = this;
+                guard('stylePanel.slots', function () {
+                    var root = spEl('div', 'sp-root');
+                    root.appendChild(spSlotsCard(panel.editorUi));
+                    panel.container.insertBefore(root, panel.container.firstChild);
+                });
+            };
+        }
+
+        var graph = ui.editor.graph;
+
+        // A checkbox, list or color the panels leave focused would keep draw.io from taking Ctrl (it only catches the native
+        // copy / paste when the focus is not in an input): once one is used, the focus goes back to the canvas.
+        document.addEventListener('change', function (e) {
+            var t = e.target;
+            if (!t || !t.closest || !t.closest('.sp-root')) return;
+            if (t.tagName !== 'SELECT' && !(t.tagName === 'INPUT' && /^(checkbox|radio|color|range|number)$/i.test(t.type))) return;
+            setTimeout(function () {
+                var active = document.activeElement;
+                if (active && active !== t && active !== document.body) return;
+                if (t.blur) t.blur();
+                if (!graph.isEditing() && graph.container) graph.container.focus({ preventScroll: true });
+            }, 0);
+        }, true);
+
+        guard('stylePanel.history', function () { installStyleHistory(graph); });
+        guard('stylePanel.canvasDrop', function () { installCanvasDrop(ui); });
+        if (options.styleSlotKeys !== false) guard('stylePanel.keys', function () { installStyleKeys(ui); });
+        if (spSlots.defaultSlot && spSlots.items[spSlots.defaultSlot]) guard('stylePanel.default', function () { spMakeDefault(ui, spSlots.defaultSlot, true); });
+        if (ui.format && typeof ui.format.refresh === 'function') ui.format.refresh();
     }
 
     // ---- operations the host can call ----------------------------------------------------------------------------
@@ -1508,6 +6033,30 @@
 
         getSelection: function () {
             return { cells: state.graph.getSelectionCells().map(cellInfo) };
+        },
+
+        /**
+         * Sets style keys ({ key: value, or null to remove }) on the selected cells as one undoable edit. While a label is
+         * being edited, fontFamily / fontSize / fontColor go to the selected text instead (as draw.io's own Text panel does).
+         */
+        setSelectionStyle: function (msg) {
+            var graph = state.graph, keys = msg.keys || {};
+            if (graph.isEditing() && graph.cellEditor.isContentEditing && graph.cellEditor.isContentEditing()) {
+                var editor = graph.cellEditor.textarea;
+                if (editor) editor.focus();
+                if (keys.fontFamily) document.execCommand('fontName', false, keys.fontFamily);
+                if (keys.fontColor) document.execCommand('foreColor', false, keys.fontColor);
+                return { editing: true };
+            }
+            if (graph.isEditing()) graph.stopEditing(false);
+            var cells = graph.getSelectionCells();
+            graph.getModel().beginUpdate();
+            try {
+                for (var key in keys) graph.setCellStyles(key, keys[key] === null || keys[key] === '' ? null : String(keys[key]), cells);
+            } finally {
+                graph.getModel().endUpdate();
+            }
+            return { count: cells.length };
         },
 
         /** Every cell carrying silo-* binding attributes: [{ id, attributes: { 'silo-label': ..., ... } }]. */
@@ -1868,6 +6417,14 @@
             return true;
         }
 
+        // draw.io's own sections are laid out for its 240px panel: in a wider panel they keep a readable width, centered
+        if (!document.getElementById('silo-format-resizer-css')) {
+            var css = document.createElement('style');
+            css.id = 'silo-format-resizer-css';
+            css.textContent = '.geFormatContainer .geFormatSection:not(.silo-props-root){max-width:264px;margin-left:auto!important;margin-right:auto!important;}';
+            document.head.appendChild(css);
+        }
+
         var handle = document.createElement('div');
         handle.className = 'silo-format-resizer';
         handle.title = 'Drag to resize the panel; double-click for the usual width';
@@ -2051,6 +6608,9 @@
         features.clicks = guard('clicks', function () { installClickEvents(state.graph); return true; }) === true;
         features.generatedWatch = guard('generatedWatch', function () { installGeneratedWatch(state.graph); return true; }) === true;
         features.propertiesPanel = guard('propertiesPanel', function () { installPropertiesPanel(ui); return true; }) === true;
+        features.styleEditor = guard('styleEditor', function () { installStyleEditor(ui); return true; }) === true;
+        // after propertiesPanel: its init wrappers go around the Properties section's
+        features.stylePanels = guard('stylePanels', function () { installStylePanels(ui); return true; }) === true;
         features.formatResizer = options.resizableFormat === false ? false : guard('formatResizer', function () { installFormatResizer(ui); return true; }) === true;
 
         post('silo.ready', {

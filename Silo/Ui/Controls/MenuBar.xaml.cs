@@ -3,6 +3,7 @@ using Serilog;
 using Silo.Clipboarding;
 using Silo.Commanding;
 using Silo.Converters;
+using Silo.Drawio.Host;
 using Silo.Labs;
 using Silo.Tabular;
 using Silo.Tasks;
@@ -57,6 +58,34 @@ public partial class MenuBar : Menu
             _menus[def.Id]     =  menu;
             Items.Add(menu);
         }
+
+        _fontMenu = null;
+        RefreshDiagramMenus();
+    }
+
+    // ---- the menus of the active diagram pane -------------------------------------------------------
+
+    /// <summary>The Font menu, while a diagram pane is active (<see cref="DrawioView.Active" />).</summary>
+    private MenuItem? _fontMenu;
+
+    /// <summary>Adds the Font menu when a diagram pane becomes active (after the Diagram menu, else before Tools / Help), removes it when none is.</summary>
+    private void RefreshDiagramMenus()
+    {
+        bool want = DrawioView.Active is not null;
+        if (want == _fontMenu is not null) return;
+
+        if (!want)
+        {
+            Items.Remove(_fontMenu);
+            _fontMenu = null;
+            return;
+        }
+
+        _fontMenu = DrawioFontMenu.Create();
+        int at = Items.Count;
+        if (_menus.TryGetValue(MenuGroups.DiagramMenu, out var diagram) && Items.IndexOf(diagram) is >= 0 and var d) at = d + 1;
+        else if ((_menus.TryGetValue(MenuGroups.ToolsMenu, out var before) || _menus.TryGetValue(MenuGroups.HelpMenu, out before)) && Items.IndexOf(before) is >= 0 and var b) at = b;
+        Items.Insert(at, _fontMenu);
     }
 
     private void GroupMenu_SubmenuOpened(object sender, RoutedEventArgs e)
@@ -143,7 +172,35 @@ public partial class MenuBar : Menu
         ViewSelectedItem.IsChecked = main.IsSelectedItemOpen;
         ViewToolbar.IsChecked      = ToolbarSettings.Visible;
 
+        // a panel the Silo's mode disables cannot be opened while it is on
+        var mode = Projects.ProjectModes.Active;
+        ViewExplorer.IsEnabled     = !mode.RoleOf(CommonPanel.Explorer).IsDisabled();
+        ViewProperties.IsEnabled   = !mode.RoleOf(CommonPanel.Properties).IsDisabled();
+        ViewToolbox.IsEnabled      = !mode.RoleOf(CommonPanel.Toolbox).IsDisabled();
+        ViewProblems.IsEnabled     = !mode.RoleOf(CommonPanel.Problems).IsDisabled();
+        ViewTasks.IsEnabled        = !mode.RoleOf(CommonPanel.Tasks).IsDisabled();
+        ViewSelectedItem.IsEnabled = !mode.RoleOf(CommonPanel.Current).IsDisabled();
+        RefreshProjectModes(mode);
+
         RefreshWindowItems();
+    }
+
+    /// <summary>View > Project Mode: each mode, the Silo's checked; choosing one puts it on (choosing the one that is on puts its panels back).</summary>
+    private void RefreshProjectModes(SiloProjectMode active)
+    {
+        ViewProjectMode.Items.Clear();
+        ViewProjectMode.IsEnabled = App.Instance?.ActiveSilo is not null;
+        foreach (var mode in SiloProjectMode.All)
+        {
+            var item = new MenuItem { Header = "_" + mode.Name, IsCheckable = true, IsChecked = mode.Key == active.Key, ToolTip = mode.Description };
+            item.Click += (_, _) => Projects.ProjectModes.Choose(mode);
+            ViewProjectMode.Items.Add(item);
+        }
+    }
+
+    private void Dashboard_Click(object sender, RoutedEventArgs e)
+    {
+        Projects.DashboardView.Open();
     }
 
     /// <summary>Lists the tables that were popped out into windows, each with Show / Return to tab / Close.</summary>
@@ -263,6 +320,7 @@ public partial class MenuBar : Menu
         InitializeComponent();
         BuildMenus();
         MenuSettings.Changed += (_, _) => Dispatcher.InvokeAsync(BuildMenus);
+        DrawioView.ActiveChanged += (_, _) => Dispatcher.InvokeAsync(RefreshDiagramMenus);
 
         // MenuBar derives from Menu, and an implicit style only applies to its exact target type, so the themed Menu
         // style (background, text colour) is asked for explicitly

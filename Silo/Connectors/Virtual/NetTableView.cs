@@ -1,20 +1,24 @@
 using System.Windows.Controls;
 using System.Windows.Data;
+using Silo.Providers.Data.Source;
 
 namespace Silo.Connectors.Virtual;
 
 /// <summary>
-///     The view of a network node: its table as a read-only grid (several tables as tabs), read from the system in the background
-///     and again whenever Refresh is pressed.
+///     The view of a table (a network node's, a table in a file): a read-only grid (several tables as tabs), read in the
+///     background and again whenever Refresh is pressed. At most <see cref="MaxRows" /> rows are shown.
 /// </summary>
 internal sealed class NetTableView : UserControl
 {
-    private readonly NetTable  _table;
+    private readonly ITabularDataSource _table;
     private readonly DataGrid  _grid;
     private readonly TextBlock _status = new() { Margin = new Thickness(8, 4, 8, 4), Opacity = 0.7, VerticalAlignment = VerticalAlignment.Center };
     private int                _generation;
 
-    public NetTableView(NetTable table)
+    /// <summary>The most rows the grid shows (a file can hold millions).</summary>
+    public const int MaxRows = 10_000;
+
+    public NetTableView(ITabularDataSource table)
     {
         _table = table;
         _grid  = new DataGrid
@@ -44,7 +48,7 @@ internal sealed class NetTableView : UserControl
     }
 
     /// <summary>The view for a provider's tables: the grid itself for one, tabs for several.</summary>
-    public static UIElement For(IEnumerable<NetTable> tables)
+    public static UIElement For(IEnumerable<ITabularDataSource> tables)
     {
         var list = tables.ToList();
         if (list.Count == 1) return new NetTableView(list[0]);
@@ -60,11 +64,14 @@ internal sealed class NetTableView : UserControl
         _status.Text = "Reading...";
         try
         {
-            var rows = await Task.Run(() => _table.GetRows().Select(r => r.ToArray()).ToList());
+            var rows = await Task.Run(() => _table.GetRows().Take(MaxRows + 1).Select(r => r.ToArray()).ToList());
             if (generation != _generation) return;
 
+            bool more = rows.Count > MaxRows;
+            if (more) rows.RemoveAt(rows.Count - 1);
+
             _grid.ItemsSource = rows;
-            _status.Text      = $"{rows.Count:N0} row(s)";
+            _status.Text      = more ? $"The first {MaxRows:N0} rows" : $"{rows.Count:N0} row(s)";
         }
         catch (Exception ex)
         {

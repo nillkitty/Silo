@@ -45,6 +45,7 @@ public abstract class ToolBase : ITool, ICommand, INotifyPropertyChanged
     {
         get
         {
+            if (DocumentHost is { } docs) return docs.Documents.Has(DocumentKey);
             if (PaneHost is { } host && _pane is not null) return host.IsToolPaneOpen(_pane);
             return _window?.IsVisible ?? false;
         }
@@ -60,7 +61,30 @@ public abstract class ToolBase : ITool, ICommand, INotifyPropertyChanged
     protected virtual double PaneHeight => 360;
 
     /// <summary>The main window, when this tool opens as a pane in it.</summary>
-    private MainWindow? PaneHost => UsesPane && Application.Current?.MainWindow is MainWindow w ? w : null;
+    private MainWindow? PaneHost => UsesPane && !UsesDocument && Application.Current?.MainWindow is MainWindow w ? w : null;
+
+    /// <summary>
+    ///     True for a tool that opens as a document tab in the middle of the main window, like a file in an editor (it can be
+    ///     dragged out and docked like any tab), instead of as a pane or a window. Takes precedence over <see cref="UsesPane" />.
+    /// </summary>
+    protected virtual bool UsesDocument => false;
+
+    /// <summary>The main window, when this tool opens as a document tab in it.</summary>
+    private MainWindow? DocumentHost => UsesDocument && Application.Current?.MainWindow is MainWindow w ? w : null;
+
+    /// <summary>The key of the tool's document tab.</summary>
+    private string DocumentKey => "tool:" + Name;
+
+    /// <summary>
+    ///     Opens (or brings forward) the tool's document tab. The content is built once and kept when the tab is closed, so
+    ///     opening it again shows the same view, as it was.
+    /// </summary>
+    private void ShowDocument(MainWindow host)
+    {
+        host.Documents.Open(DocumentKey, WindowTitle, () => _paneContent ??= OnBuildContent(),
+                            _ => OnPropertyChanged(nameof(IsChecked)), pin: true);
+        OnPropertyChanged(nameof(IsChecked));
+    }
 
     /// <inheritdoc cref="ITool.IsEnabled" />
     public bool IsEnabled
@@ -102,7 +126,7 @@ public abstract class ToolBase : ITool, ICommand, INotifyPropertyChanged
     internal static IReadOnlyList<ToolBase> PaneTools()
     {
         lock (_all)
-            return _all.Select(r => r.TryGetTarget(out var t) ? t : null).OfType<ToolBase>().Where(t => t.UsesPane).DistinctBy(t => t.Name).ToList();
+            return _all.Select(r => r.TryGetTarget(out var t) ? t : null).OfType<ToolBase>().Where(t => t.UsesPane && !t.UsesDocument).DistinctBy(t => t.Name).ToList();
     }
 
     /// <summary>What the tool's pane shows (built now if it never was): the same object whichever pane object holds it.</summary>
@@ -221,6 +245,16 @@ public abstract class ToolBase : ITool, ICommand, INotifyPropertyChanged
         if (!d.CheckAccess())
             return d.Invoke(Toggle);
 
+        // a document tool opens its tab, or closes it
+        if (DocumentHost is { } docs)
+        {
+            if (docs.Documents.Has(DocumentKey)) docs.Documents.Close(DocumentKey);
+            else ShowDocument(docs);
+
+            OnPropertyChanged(nameof(IsChecked));
+            return null;
+        }
+
         // a pane tool is shown or hidden in the dock area (it may be floating there; that is still "open")
         if (PaneHost is { } host && GetPane() is { } pane)
         {
@@ -266,6 +300,12 @@ public abstract class ToolBase : ITool, ICommand, INotifyPropertyChanged
         if (!d.CheckAccess())
         {
             d.Invoke(Show);
+            return;
+        }
+
+        if (DocumentHost is { } docs)
+        {
+            ShowDocument(docs);
             return;
         }
 

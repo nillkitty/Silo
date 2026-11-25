@@ -352,7 +352,7 @@ public sealed partial class UnicodeExplorerView
     }
 
     /// <summary>Lists the characters of the text in the grid (the "Look up text" mode), for characters that were saved.</summary>
-    private void LookUp(string text)
+    internal void LookUp(string text)
     {
         _suspendSearch = true;
         SetLookupMode(true);

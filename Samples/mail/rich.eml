@@ -1,0 +1,80 @@
+From: grace@example.com
+Date: Sat, 14 Mar 2026 09:26:53 -0500
+Subject: Quarterly report (with attachments)
+Message-Id: <44f93efd@silo.example>
+To: team@example.com
+Cc: Edsger <edsger@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="=-q/2AEYlRQWsHzm0LM96Z9A=="
+
+--=-q/2AEYlRQWsHzm0LM96Z9A==
+Content-Type: multipart/alternative; boundary="=-9O1+cKj4VvZE3B0L7iPaFQ=="
+
+--=-9O1+cKj4VvZE3B0L7iPaFQ==
+Content-Type: text/plain; charset=utf-8
+
+Hi team,
+
+The report is attached. The chart is in the HTML version.
+
+Grace
+
+--=-9O1+cKj4VvZE3B0L7iPaFQ==
+Content-Type: multipart/related; boundary="=-+B+ZksSkAsFcQJxSklQxWQ==";
+	type="text/html"
+
+--=-+B+ZksSkAsFcQJxSklQxWQ==
+Content-Type: text/html; charset=utf-8
+
+<html><body><p>Hi team,</p><p>The report is attached.</p><img src="cid:chart@silo" alt="chart"/><p>Grace</p></body></html>
+--=-+B+ZksSkAsFcQJxSklQxWQ==
+Content-Type: image/png; name=chart.png
+Content-Transfer-Encoding: base64
+Content-Disposition: inline; filename=chart.png
+Content-Location: chart.png
+Content-Id: <chart@silo>
+
+iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8Dwn4GBgYmBgYEB
+ABcOAgOpq0cxAAAAAElFTkSuQmCC
+
+--=-+B+ZksSkAsFcQJxSklQxWQ==--
+
+--=-9O1+cKj4VvZE3B0L7iPaFQ==--
+
+--=-q/2AEYlRQWsHzm0LM96Z9A==
+Content-Type: text/csv; name=report.csv
+Content-Transfer-Encoding: 7bit
+Content-Disposition: attachment; filename=report.csv
+
+id,name,born,city,score
+1,Ada Lovelace,1815-12-10,London,98.5
+2,Alan Turing,1912-06-23,Wilmslow,97.25
+3,Grace Hopper,1906-12-09,New York,99
+4,Edsger Dijkstra,1930-05-11,Rotterdam,96
+5,"Barbara Liskov, PhD",1939-11-07,"Los Angeles, CA",95.75
+--=-q/2AEYlRQWsHzm0LM96Z9A==
+Content-Type: text/plain; name=notes.txt
+Content-Transfer-Encoding: 7bit
+Content-Disposition: attachment; filename=notes.txt
+
+Remember the budget review.
+
+--=-q/2AEYlRQWsHzm0LM96Z9A==
+Content-Type: message/rfc822
+Content-Disposition: attachment
+
+From: ada@example.com
+Date: Sat, 14 Mar 2026 09:26:53 -0500
+Subject: A plain message
+Message-Id: <dc5d126c@silo.example>
+To: alan@example.com
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hello Alan,
+
+The engine is ready for a test run on Thursday.
+
+Ada
+
+--=-q/2AEYlRQWsHzm0LM96Z9A==--

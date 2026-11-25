@@ -4,9 +4,9 @@ using Silo.Connectors.System;
 using Silo.Connectors.Virtual;
 using Silo.Contracts.Core;
 using Silo.Labs;
+using Silo.Labs.Unicode;
 using Silo.Model;
 using Silo.Providers.Tree;
-using Silo.Tools.UnicodeExplorer;
 using Silo.ViewModel;
 
 namespace Silo.Connectors;
@@ -70,8 +70,8 @@ internal static class StarterNodes
 
         Try("Unicode", () =>
                        {
-                           if (App.Resolve<IEnumerable<ITool>>()?.OfType<UnicodeExplorerTool>().FirstOrDefault() is { } tool)
-                               silo.Nodes.AddNode(new SiloNode(tool, "Unicode", new Uri("silo:///starter/unicode"), IconRef.FromKey("Unicode"), null), universe);
+                           if (LabHost.Labs.OfType<UnicodeLab>().FirstOrDefault() is { } lab)
+                               silo.Nodes.AddNode(Leaf(new LabLauncher(lab, "Unicode", "silo:///starter/unicode", "Unicode")), universe);
                        });
 
         foreach (var space in new[] { AddressSpace.Dns, AddressSpace.Ipv4, AddressSpace.Ipv6 })

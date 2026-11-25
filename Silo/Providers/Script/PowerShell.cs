@@ -28,9 +28,10 @@ public partial class PowerShell : IScriptProvider, IInProcScriptHost, ILaunchabl
         return new PowerShellContext();
     }
 
-    private sealed class PowerShellContext : ScriptContextBase
+    private sealed partial class PowerShellContext : ScriptContextBase
     {
-        private readonly Runspace _runspace;
+        private readonly Runspace      _runspace;
+        private readonly SemaphoreSlim _use = new(1, 1); // who has the runspace: a run, or the assist (see PowerShell.Assist.cs)
 
         public PowerShellContext()
         {
@@ -54,6 +55,20 @@ public partial class PowerShell : IScriptProvider, IInProcScriptHost, ILaunchabl
 
         protected override async Task<ScriptResult> ExecuteAsync(string script, CancellationToken cancel)
         {
+            // the runspace runs one pipeline at a time: a completion or a look-up of the assist that is running finishes first
+            await _use.WaitAsync(cancel);
+            try
+            {
+                return await RunScriptAsync(script, cancel);
+            }
+            finally
+            {
+                _use.Release();
+            }
+        }
+
+        private async Task<ScriptResult> RunScriptAsync(string script, CancellationToken cancel)
+        {
             using var ps = System.Management.Automation.PowerShell.Create(_runspace);
             ps.AddScript(script);
 
@@ -68,7 +83,9 @@ public partial class PowerShell : IScriptProvider, IInProcScriptHost, ILaunchabl
             var output = new PSDataCollection<PSObject>();
             output.DataAdded += (s, e) =>
             {
-                var o = ((PSDataCollection<PSObject>)s!)[e.Index]?.BaseObject;
+                // a [pscustomobject] is nothing without its wrapper (the properties live there): it goes out whole
+                var wrapped = ((PSDataCollection<PSObject>)s!)[e.Index];
+                object? o = wrapped?.BaseObject is PSCustomObject ? wrapped : wrapped?.BaseObject;
                 switch (o)
                 {
                     case null:

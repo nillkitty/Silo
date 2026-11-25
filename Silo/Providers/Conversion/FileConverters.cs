@@ -41,6 +41,10 @@ public static class FileConverters
         yield return new SmdRomConverter();
         yield return new ContainerConverter();
         yield return new DataFileConverter();
+        yield return new Format.Tables.TableConverter();
+        yield return new Format.Mail.MailConverter();
+        yield return new Format.Disks.DiskImageConverter();
+        yield return new Format.Disks.RegistryHiveConverter();
     }
 
     /// <summary>Each format the file can be turned into, with the converter that does it (the first one that can, for a format several can make).</summary>

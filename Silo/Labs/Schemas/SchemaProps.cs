@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using Silo.DbModel.Meta;
 using Silo.Providers.Data;
 using Silo.Providers.Definitions;
@@ -102,10 +102,46 @@ public static class SchemaProps
         new("reciprocal", "Reciprocal", PropType.Bool)
     ];
 
+    private static readonly IReadOnlyList<SchemaProp> ProtocolProps =
+    [
+        new("style", "Style", PropType.Choice, "The dialect the rest starts from (Apply Preset writes its values in)", [ProtocolRules.TlStyle, ProtocolRules.StorageStyle, ProtocolRules.CustomStyle], Fallback: ProtocolRules.TlStyle),
+        new("layer", "Layer", PropType.Number, "The protocol's layer (version); {layer} in the hash input"),
+        new("hash", "Ids", PropType.Choice, "Hashed from each declaration, or only ever written by hand", ["CRC32", "None"], Fallback: "CRC32"),
+        new("hashInput", "Hash input", PropType.Text, "What is hashed: {name} {owner} {result} {params} {types} {generics} {layer} {salt}; :lower lower-cases", Fallback: ProtocolRules.Tl.HashInput),
+        new("polynomial", "CRC polynomial", PropType.Text, "Reversed form, hex", Fallback: "EDB88320"),
+        new("seed", "CRC seed", PropType.Text, "Hex", Fallback: "FFFFFFFF"),
+        new("xorOut", "CRC final XOR", PropType.Text, "Hex", Fallback: "FFFFFFFF"),
+        new("stripBrackets", "Brackets as spaces", PropType.Bool, "Vector<long> is hashed as Vector long (TL)"),
+        new("stripTrueFlags", "Leave out ?true flags", PropType.Bool, "flags.N?true parameters are not hashed (TL)"),
+        new("stripGenerics", "Leave out generics", PropType.Bool, "{X:Type} is not hashed (TL hashes it as X:Type)"),
+        new("lowerHashInput", "Lower-case all", PropType.Bool, "The whole hash input is lower-cased"),
+        new("idPrefix", "Id mark", PropType.Text, "What comes between a name and its id", Fallback: "#"),
+        new("terminator", "Terminator", PropType.Text, "What ends a declaration (; in TL, nothing in Telefrag.Storage)"),
+        new("typesHeader", "Types header", PropType.Text, "The line over the constructors"),
+        new("functionsHeader", "Functions header", PropType.Text, "The line over the functions"),
+        new("vectorType", "Vector type", PropType.Text, "The list type's name (Vector, List)", Fallback: "Vector"),
+        new("builtins", "Built-in types", PropType.Lines, "The types that need no constructor, with spaces"),
+        new("description", "Description", PropType.Lines)
+    ];
+
+    private static readonly IReadOnlyList<SchemaProp> CombinatorProps =
+    [
+        new("id", "Id", PropType.Text, "Hex; leave empty to use the one the protocol's rules hash (shown below)"),
+        new("result", "Type", PropType.Text, "The type it builds (a constructor) or returns (a function): User, Vector<int>, X"),
+        new("owner", "Storage name", PropType.Text, "Telefrag.Storage: the owning type's storage name ({owner}; the type when empty)"),
+        new("generics", "Generics", PropType.Text, "Type parameters: X:Type, T:Type"),
+        new("salt", "Salt", PropType.Text, "Extra text for the hash ({salt}), to keep apart combinators that would collide"),
+        new("layer", "Since layer", PropType.Number, "The layer it came in"),
+        new("description", "Description", PropType.Lines)
+    ];
+
     public static IReadOnlyList<SchemaProp> For(ConstructKind kind)
     {
         return kind switch
                {
+                   ConstructKind.Protocol     => ProtocolProps,
+                   ConstructKind.Constructor  => CombinatorProps,
+                   ConstructKind.Function     => CombinatorProps,
                    ConstructKind.Class        => ClassProps,
                    ConstructKind.Attribute    => AttributeProps,
                    ConstructKind.Enum         => EnumProps,
@@ -132,6 +168,14 @@ public static class SchemaProps
         if (prop is null) return $"A {item.Kind.Title().ToLowerInvariant()} has no property \"{key}\".";
 
         string v = (text ?? string.Empty).Trim();
+
+        // the hex numbers of a protocol: ids, and the CRC's parameters
+        if ((item.IsCombinator() && key == "id" || item.Kind == ConstructKind.Protocol && key is "polynomial" or "seed" or "xorOut") && v.Length > 0)
+        {
+            if (ProtocolRules.Hex(v) is not { } hex) return $"\"{v}\" is not a hex number (like 62d6b459).";
+            v = key == "id" ? hex.ToString("x8", CultureInfo.InvariantCulture) : hex.ToString("X8", CultureInfo.InvariantCulture);
+        }
+
         switch (prop.Type)
         {
             case PropType.Bool:

@@ -68,6 +68,8 @@ public static class ProvidedNodes
                        Commands =
                            source.DataContext as ICommandProvider,
                        Model    = source.DataContext,
+                       // the Silo's own node takes every kind of new thing; a folder says what goes in it
+                       NewLocation = (source.DataContext as Silo.Commanding.INewItemContainer)?.NewLocation ?? (kind == "Silo" ? Silo.Commanding.NewLocations.Silo : null),
                        Realm    = (source.DataContext as IRealmed)?.Realm ?? Realm.None,
                        WorldKey = (source.DataContext as IRealmed)?.WorldKey,
                        IsMissing = (source.DataContext as Silo.Contracts.Core.INodeStatus)?.IsMissing ?? false,

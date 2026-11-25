@@ -122,6 +122,9 @@ public sealed class ExplorerNode : INotifyPropertyChanged, IOverridableNode, ICo
     /// </summary>
     public object? Model { get; init; }
 
+    /// <summary>For a container: where in the Silo it is (<see cref="NewLocations" />), so its New menu offers what can be made in it. Null: no New menu.</summary>
+    public string? NewLocation { get; init; }
+
     /// <summary>
     ///     Called when the node is expanded, for a node whose children are read on demand (a folder's contents): starts the
     ///     load, whose result reaches the tree as a change of the node's source (see <see cref="ProvidedNodes" />).

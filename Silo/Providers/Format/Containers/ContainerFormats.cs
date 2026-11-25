@@ -18,7 +18,8 @@ public static class ContainerFormats
 
     /// <summary>
     ///     The container format of a file, by its name: the format that claims the longest matching extension, so a
-    ///     <c>.tar.gz</c> is a gzipped tar and not some other <c>.gz</c>. Null when it is not a container file.
+    ///     <c>.tar.gz</c> is a gzipped tar and not some other <c>.gz</c>; failing that, by what the file starts with (see
+    ///     <see cref="Sniff" />). Null when it is not a container file.
     /// </summary>
     public static IContainerFormat? For(string? path)
     {
@@ -33,7 +34,20 @@ public static class ContainerFormats
                   .Where(x => x.Length > 0)
                   .OrderByDescending(x => x.Length)
                   .Select(x => x.Format)
-                  .FirstOrDefault();
+                  .FirstOrDefault() ?? Sniff(path);
+    }
+
+    /// <summary>
+    ///     The format of a container file its extension does not give away: Outlook's <c>winmail.dat</c>, a mailbox with no
+    ///     extension (as Thunderbird keeps them), a registry hive (<c>NTUSER.DAT</c>, <c>SYSTEM</c>). Looks at the file's first bytes.
+    /// </summary>
+    private static IContainerFormat? Sniff(string path)
+    {
+        if (Mail.TnefFormat.IsWinmail(path)) return Formats.Of<Mail.TnefFormat>();
+        if (!File.Exists(path)) return null;
+
+        if (Path.GetExtension(path).Length == 0 && Mail.MboxFormat.Sniff(path)) return Formats.Of<Mail.MboxFormat>();
+        return Disks.RegistryHiveFormat.Sniff(path) ? Formats.Of<Disks.RegistryHiveFormat>() : null;
     }
 
     /// <summary>Whether the file is a container file a format here can open.</summary>

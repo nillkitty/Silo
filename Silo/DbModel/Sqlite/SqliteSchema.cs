@@ -204,7 +204,7 @@ public static class EntitySchema
         return sb.ToString();
     }
 
-    private static string SqlTypeAffinity(Type propType, ColumnKind kind)
+    internal static string SqlTypeAffinity(Type propType, ColumnKind kind)
     {
         if (kind == ColumnKind.EntityRef) return "INTEGER";
         if (kind == ColumnKind.Json) return "TEXT";
@@ -334,6 +334,7 @@ public static class EntitySchema
         Register(typeof(MvSyntax),         nameof(MvSyntax),         SchemaKind.Fixed, MetaverseAlias);
         Register(typeof(Connector),        nameof(Connector),        SchemaKind.Fixed, MetaverseAlias);
         Register(typeof(ConnectorPending), nameof(ConnectorPending), SchemaKind.Fixed, MetaverseAlias);
+        Register(typeof(SyncRun),          nameof(SyncRun),          SchemaKind.Fixed, MetaverseAlias); // the data movements
 
         // --- World database(s) (w-*.db) -> 'w_<key>', one per connector ------------------------
         Register(typeof(World),        nameof(World),        SchemaKind.WorldFamily, null);
@@ -342,6 +343,7 @@ public static class EntitySchema
         Register(typeof(FieldMapping), nameof(FieldMapping), SchemaKind.WorldFamily, null);
         Register(typeof(WorldMapping), nameof(WorldMapping), SchemaKind.WorldFamily, null);
         Register(typeof(WorldSync),    nameof(WorldSync),    SchemaKind.WorldFamily, null);
+        Register(typeof(CsObj),        nameof(CsObj),        SchemaKind.WorldFamily, null); // the World's connector space
         Register(typeof(AuthoredTable), nameof(AuthoredTable), SchemaKind.WorldFamily,
                  null); // rows of the built-in local world (see LocalWorld)
 

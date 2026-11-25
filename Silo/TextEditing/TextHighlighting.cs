@@ -48,6 +48,35 @@ public static class TextHighlighting
         }
     }
 
+    private static readonly Dictionary<(string, bool), IHighlightingDefinition?> Extra = new();
+
+    /// <summary>
+    ///     A colouring that is not one of the <see cref="TextLanguage" />s (SQL, Markdown in notebooks): <paramref name="xshd" /> written
+    ///     with the same <c>$Name$</c> colour places as the built-in ones, loaded once per <paramref name="key" /> and theme. Null when it
+    ///     does not load.
+    /// </summary>
+    public static IHighlightingDefinition? ForXshd(string key, string xshd, bool dark)
+    {
+        lock (Extra)
+        {
+            if (Extra.TryGetValue((key, dark), out var cached)) return cached;
+
+            IHighlightingDefinition? definition = null;
+            try
+            {
+                using var reader = XmlReader.Create(new StringReader(Colour(Header.Replace("{0}", "Silo " + key) + xshd, dark)));
+                definition = HighlightingLoader.Load(reader, HighlightingManager.Instance);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "The {Language} highlighting could not be loaded", key);
+            }
+
+            Extra[(key, dark)] = definition;
+            return definition;
+        }
+    }
+
     // ---- colours -------------------------------------------------------------------------------
 
     /// <summary>The colour of each kind of token: light page, dark page (the dark ones follow VS Code's Dark+).</summary>

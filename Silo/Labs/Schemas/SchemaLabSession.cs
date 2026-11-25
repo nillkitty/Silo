@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text;
 using Microsoft.Win32;
 using Silo.DbModel.Meta;
@@ -90,7 +90,7 @@ public sealed partial class SchemaLabSession : LabSession<SchemaDraft>, ILabLive
 
     public string CSharp => SchemaText.CSharp(_draft);
 
-    public SchemaLayoutOptions LayoutOptions => new() { ShowMembers = Lab_.ShowMembers, MemberEdges = Lab_.MemberLines, Hidden = _hidden.Count == 0 ? null : _hidden };
+    public SchemaLayoutOptions LayoutOptions => new() { ShowMembers = Lab_.ShowMembers, MemberEdges = Lab_.MemberLines, Hidden = _hidden.Count == 0 ? null : _hidden, Focus = _selected };
 
     // ---- opening ---------------------------------------------------------------------------------
 
@@ -162,6 +162,8 @@ public sealed partial class SchemaLabSession : LabSession<SchemaDraft>, ILabLive
     private void Select(string? reference)
     {
         _selected = reference;
+        // a protocol too large to draw whole draws the selected one's family: the diagram follows the selection
+        if (_draft.Items.Count(i => i.IsCombinator()) > LayoutOptions.MaxCombinators) _layout = SchemaLayout.Compute(_draft, LayoutOptions);
         RaiseSelection();
         RaiseActionsChanged();
     }
@@ -181,9 +183,27 @@ public sealed partial class SchemaLabSession : LabSession<SchemaDraft>, ILabLive
 
         try
         {
-            var item = _draft.Add(kind, string.IsNullOrWhiteSpace(name) ? _draft.FreeName(kind) : name);
+            if (kind == ConstructKind.Protocol && _draft.Of(ConstructKind.Protocol).FirstOrDefault() is { } rules)
+            {
+                Status = "The draft has its protocol rules already: they are selected.";
+                Select(rules.Ref);
+                return rules;
+            }
+
+            string stem = kind switch { ConstructKind.Constructor => "newType", ConstructKind.Function => "doSomething", ConstructKind.Protocol => "Protocol", _ => kind.ToString() };
+            var item = _draft.Add(kind, string.IsNullOrWhiteSpace(name) ? kind == ConstructKind.Protocol ? "Protocol" : _draft.FreeName(kind, stem) : name);
             switch (kind)
             {
+                case ConstructKind.Protocol:
+                    ProtocolRules.Apply(item, ProtocolRules.TlStyle);
+                    break;
+                case ConstructKind.Constructor:
+                    // a constructor of the selected one's type, when a constructor is selected: the next case of the same type
+                    item.Set("result", Selected is { Kind: ConstructKind.Constructor } sibling ? sibling.Get("result") : "NewType");
+                    break;
+                case ConstructKind.Function:
+                    item.Set("result", "Bool");
+                    break;
                 case ConstructKind.Attribute:
                     item.Set("type", "String");
                     break;
@@ -316,6 +336,13 @@ public sealed partial class SchemaLabSession : LabSession<SchemaDraft>, ILabLive
 
     public void AddValue()
     {
+        if (Selected is { } combinator && combinator.IsCombinator())
+        {
+            combinator.Values.Add(new SchemaValue { Name = "param" + (combinator.Values.Count + 1), Value = ProtocolRules.Of(_draft).Style == ProtocolRules.StorageStyle ? "Int32" : "int" });
+            Touched(true);
+            return;
+        }
+
         if (Selected is not { Kind: ConstructKind.Enum } e) return;
 
         var rec   = SchemaRecords.ToEnum(e);
@@ -326,7 +353,7 @@ public sealed partial class SchemaLabSession : LabSession<SchemaDraft>, ILabLive
 
     public void SetValue(int index, string name, string? value, string? description)
     {
-        if (Selected is not { Kind: ConstructKind.Enum } e || index < 0 || index >= e.Values.Count) return;
+        if (Selected is not { Kind: ConstructKind.Enum or ConstructKind.Constructor or ConstructKind.Function } e || index < 0 || index >= e.Values.Count) return;
 
         var v = e.Values[index];
         v.Name        = name.Trim();
@@ -337,7 +364,7 @@ public sealed partial class SchemaLabSession : LabSession<SchemaDraft>, ILabLive
 
     public void RemoveValue(int index)
     {
-        if (Selected is not { Kind: ConstructKind.Enum } e || index < 0 || index >= e.Values.Count) return;
+        if (Selected is not { Kind: ConstructKind.Enum or ConstructKind.Constructor or ConstructKind.Function } e || index < 0 || index >= e.Values.Count) return;
 
         e.Values.RemoveAt(index);
         Touched(true);
@@ -345,7 +372,7 @@ public sealed partial class SchemaLabSession : LabSession<SchemaDraft>, ILabLive
 
     public void MoveValue(int index, int delta)
     {
-        if (Selected is not { Kind: ConstructKind.Enum } e) return;
+        if (Selected is not { Kind: ConstructKind.Enum or ConstructKind.Constructor or ConstructKind.Function } e) return;
 
         int to = index + delta;
         if (index < 0 || index >= e.Values.Count || to < 0 || to >= e.Values.Count) return;
@@ -647,13 +674,14 @@ public sealed partial class SchemaLabSession : LabSession<SchemaDraft>, ILabLive
     {
         get
         {
-            yield return ProvidedCommand.Submenu("add", "_Add", ConstructKinds.All.Where(k => k != ConstructKind.Relation)
+            yield return ProvidedCommand.Submenu("add", "_Add", ConstructKinds.Addable
                                                                 .Select(k => ProvidedCommand.From("add-" + k.Word(), k.Title(), () => AddConstruct(k), k.IconKey(), null, $"Add a {k.Title().ToLowerInvariant()} to the draft")), null, "TbNew", "Add to the draft");
             yield return ProvidedCommand.From("add-class", "Add _Class", () => AddConstruct(ConstructKind.Class), ConstructKind.Class.IconKey(), null, "Add a class") with { Gesture = "Ctrl+Shift+N" };
             yield return ProvidedCommand.From("add-member", "Add Attribute to Cl_ass", NewMember, ConstructKind.Attribute.IconKey(), () => Selected is { Kind: ConstructKind.Class }, "Make an attribute and give it to the selected class");
             yield return ProvidedCommand.From("add-value", "Add Enum _Value", AddValue, "Token", () => Selected is { Kind: ConstructKind.Enum }, "Add a value to the selected enum");
             yield return ProvidedCommand.From("rename-construct", "Re_name...", RenameWithPrompt, "Design", () => Selected is { Kind: not ConstructKind.Relation }, "Give the selected construct another name; whatever refers to it follows") with { Gesture = "F2" };
             yield return ProvidedCommand.From("delete-construct", "_Delete", RemoveSelected, "TbDelete", () => Selected is not null, "Take the selected construct out of the draft") with { Gesture = "Delete" };
+            foreach (var command in ProtocolContextActions) yield return command;
         }
     }
 
@@ -668,6 +696,7 @@ public sealed partial class SchemaLabSession : LabSession<SchemaDraft>, ILabLive
             yield return ProvidedCommand.From("copy-cs", "Copy _C# Sketch", () => Copy(CSharp, "C# sketch"), "TbCopy", null, "Put the draft's enums and classes on the clipboard as C#");
             yield return ProvidedCommand.From("save-json", "Save as JS_ON File...", () => SaveFile(Formats.Of<JsonFormat>(), Json), Silo.Design.FileTypeIcons.For("json", "TbExport"), null, "Write the draft to a JSON file");
             yield return ProvidedCommand.From("save-cs", "Save as C# _File...", () => SaveFile(Formats.Of<CSharpFormat>(), CSharp), Silo.Design.FileTypeIcons.For("cs", "TbExport"), null, "Write the C# sketch to a file");
+            foreach (var command in ProtocolValueActions) yield return command;
             yield return ProvidedCommand.From("delete", "Delete Kept Dra_ft", DeleteSaved, "TbDelete", () => Saved.IsAvailable && !string.IsNullOrWhiteSpace(_draft.Name) && Saved.Exists(_draft.Name), "Remove the draft from the Silo");
         }
     }
@@ -676,7 +705,9 @@ public sealed partial class SchemaLabSession : LabSession<SchemaDraft>, ILabLive
 
     private static Task<string?> Done(string? text) => Task.FromResult(text);
 
-    public override IReadOnlyList<LabTerminalCommand> TerminalCommands =>
+    public override IReadOnlyList<LabTerminalCommand> TerminalCommands => [.. ModelTerminal, .. ProtocolTerminal];
+
+    private IReadOnlyList<LabTerminalCommand> ModelTerminal =>
     [
         new("outline", "outline                 the draft as an outline", _ => Done(_draft.IsEmpty ? "The draft is empty. Type add class Person to begin." : Outline)),
         new("check", "check                   what is wrong with the draft", _ => Done(CheckCommand())),

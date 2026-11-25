@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Silo" xmlns="http://www.topografix.com/GPX/1/1">
+  <wpt lat="47.6205" lon="-122.3493"><name>Start</name></wpt>
+  <wpt lat="47.6097" lon="-122.3422"><name>Market</name></wpt>
+  <trk><name>Morning walk</name><trkseg>
+    <trkpt lat="47.6205" lon="-122.3493"><ele>40</ele><time>2026-03-14T14:00:00Z</time></trkpt>
+    <trkpt lat="47.6150" lon="-122.3450"><ele>35</ele><time>2026-03-14T14:10:00Z</time></trkpt>
+    <trkpt lat="47.6097" lon="-122.3422"><ele>20</ele><time>2026-03-14T14:20:00Z</time></trkpt>
+  </trkseg></trk>
+</gpx>

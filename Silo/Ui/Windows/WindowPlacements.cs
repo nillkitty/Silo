@@ -85,7 +85,7 @@ public static class WindowPlacements
                 if (store.GetWindow(type, uri) is { } saved)
                 {
                     if (applyFrame) Apply(window, saved);
-                    if (layout is not null && saved.Layout is { Length: > 0 } arrangement) layout.RestoreLayout(arrangement);
+                    if (layout is not null && saved.Layout is { Length: > 0 } arrangement && Prefs.SavePaneLayouts) layout.RestoreLayout(arrangement);
                 }
             }
             catch (Exception ex)
@@ -156,6 +156,16 @@ public static class WindowPlacements
     /// <summary>Puts the window back as it was left: size, position when it is still on a screen, maximized.</summary>
     private static void Apply(Window window, WindowRecord saved)
     {
+        // Settings ▸ User Settings ▸ Personalization ▸ Layouts
+        var prefs = Prefs;
+        if (prefs.SaveWindowState && saved.State == WindowPlacementState.Maximized && !prefs.SaveWindowPosition)
+        {
+            window.WindowState = WindowState.Maximized;
+            return;
+        }
+
+        if (!prefs.SaveWindowPosition) return;
+
         if (window.WindowState != WindowState.Normal) window.WindowState = WindowState.Normal;
 
         var screen = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth,
@@ -169,15 +179,17 @@ public static class WindowPlacements
         }
 
         double width = double.IsNaN(window.Width) ? saved.Width : window.Width;
-        if (IsReachable(new Rect(saved.X, saved.Y, width, 40), screen))
+        if (!prefs.ForceOnScreen || IsReachable(new Rect(saved.X, saved.Y, width, 40), screen))
         {
             window.WindowStartupLocation = WindowStartupLocation.Manual;
             window.Left                  = saved.X;
             window.Top                   = saved.Y;
         }
 
-        if (saved.State == WindowPlacementState.Maximized) window.WindowState = WindowState.Maximized;
+        if (prefs.SaveWindowState && saved.State == WindowPlacementState.Maximized) window.WindowState = WindowState.Maximized;
     }
+
+    private static Silo.Settings.PersonalizationSettings Prefs => Silo.Settings.UserSettings.Personalization.Value;
 
     /// <summary>True when enough of the title bar strip is on a screen to grab the window with the mouse.</summary>
     internal static bool IsReachable(Rect titleBar, Rect screen)

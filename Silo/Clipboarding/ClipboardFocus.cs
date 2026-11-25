@@ -17,6 +17,11 @@ public static class ClipboardFocus
         var                      targets   = new List<IPastable>();
         var                      seen      = new HashSet<DependencyObject>();
 
+        // A hosted native window (the WebView2 of the diagram editor and the browser panes) has the keyboard and its own
+        // clipboard: Ctrl+C / X / V belong to it. The WebView2 hands those keys to WPF before the page sees them and drops them
+        // when WPF handles them, so claiming them here for whatever is around it would take copy and paste away from the page.
+        if (from is System.Windows.Interop.HwndHost) return new ClipboardContext(selection, targets);
+
         void AddTarget(IPastable p)
         {
             if (!targets.Any(t => ReferenceEquals(t, p))) targets.Add(p);

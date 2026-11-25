@@ -1,0 +1,27 @@
+From:
+Date: Sat, 14 Mar 2026 09:26:53 -0500
+Subject: Saved page
+Message-Id: <CPTJO1DOUUU4.20D8NQL2MX7V2@nillbook>
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="=-WgVhJlLWZHSA0M5un1KTeQ==";
+	type="text/html"
+
+--=-WgVhJlLWZHSA0M5un1KTeQ==
+Content-Type: text/html; charset=utf-8
+Content-Location: https://example.com/index.html
+
+<html><head><link rel="stylesheet" href="https://example.com/site.css"/></head><body><h1>Saved page</h1><img src="https://example.com/logo.png"/></body></html>
+--=-WgVhJlLWZHSA0M5un1KTeQ==
+Content-Type: text/css; charset=utf-8
+Content-Location: https://example.com/site.css
+
+h1 { color: teal; }
+--=-WgVhJlLWZHSA0M5un1KTeQ==
+Content-Type: image/png
+Content-Location: https://example.com/logo.png
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8Dwn4GBgYmBgYEB
+ABcOAgOpq0cxAAAAAElFTkSuQmCC
+
+--=-WgVhJlLWZHSA0M5un1KTeQ==--

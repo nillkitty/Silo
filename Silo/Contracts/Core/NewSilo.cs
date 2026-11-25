@@ -40,7 +40,8 @@ public interface IPlaceholderPopulationDialog
 /// <param name="Cancel">True if user cancelled out of the dialog</param>
 /// <param name="FilePath">The file path to create</param>
 /// <param name="Template">The template to use</param>
-public record NewSiloResult(bool Cancel, string? FilePath, SiloTemplate? Template);
+/// <param name="Mode">The key of the project mode the new Silo starts in (<see cref="SiloProjectMode" />); null for the default.</param>
+public record NewSiloResult(bool Cancel, string? FilePath, SiloTemplate? Template, string? Mode = null);
 
 public interface INewSiloBuilder
 {

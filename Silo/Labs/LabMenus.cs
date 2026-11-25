@@ -99,11 +99,12 @@ internal static class LabMenus
 
     /// <summary>
     ///     The command, with <paramref name="onRun" /> called just before it runs (what a macro records). A submenu's children are wrapped; the
-    ///     submenu itself runs nothing.
+    ///     submenu itself runs nothing. The children are wrapped as they are read, so a Lab whose submenus change (a list of what it has now)
+    ///     shows them as they are when the menu opens.
     /// </summary>
     public static ProvidedCommand Wrapped(ProvidedCommand c, Action<ProvidedCommand> onRun)
     {
-        if (c.Children is { Count: > 0 } children) return c with { Children = children.Select(k => Wrapped(k, onRun)).ToList() };
+        if (c.Children is { Count: > 0 } children) return c with { Children = new Projected(children, k => Wrapped(k, onRun)) };
 
         var inner = c.Command;
         return c with
@@ -114,6 +115,18 @@ internal static class LabMenus
                                                      inner.Execute(p);
                                                  }, p => inner.CanExecute(p))
                };
+    }
+
+    /// <summary>A list of commands made from another as it is read.</summary>
+    internal sealed class Projected(IReadOnlyList<ProvidedCommand> inner, Func<ProvidedCommand, ProvidedCommand> make) : IReadOnlyList<ProvidedCommand>
+    {
+        public int Count => inner.Count;
+
+        public ProvidedCommand this[int index] => make(inner[index]);
+
+        public IEnumerator<ProvidedCommand> GetEnumerator() => inner.Select(make).GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     public static List<ProvidedCommand?> Safe(Func<IEnumerable<ProvidedCommand>> get)

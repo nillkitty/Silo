@@ -108,10 +108,6 @@ public sealed partial class UnicodeExplorerView
                                               _trayScroll.ContextMenu!.Items.Clear();
                                               _trayScroll.ContextMenu.Items.Add(UiKit.Item("Paste text", PasteIntoTray));
                                               _trayScroll.ContextMenu.Items.Add(UiKit.Item("Open…", OpenIntoTray));
-                                              _trayScroll.ContextMenu.Items.Add(UiKit.Rule());
-                                              _trayScroll.ContextMenu.Items.Add(IsCollectionUndocked
-                                                                                    ? UiKit.Item("Dock Collection in Explorer", DockCollection)
-                                                                                    : UiKit.Item("Undock Collection", UndockCollection, CanUndockCollection));
                                           };
         RefreshTray();
         return root;
@@ -352,7 +348,6 @@ public sealed partial class UnicodeExplorerView
         _trayHint.Visibility = _tray.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _trayScroll.Visibility = _tray.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         _trayTitle.Text = _tray.Count == 0 ? "Collection" : $"Collection ({_tray.Count:N0})";
-        UpdateCollectionPaneTitle();
     }
 
     private void AddTrayCell(int i)

@@ -148,9 +148,9 @@ public static class LabIcons
     {
         return (text ?? string.Empty).Replace("_", string.Empty)
                                      .Replace("&", string.Empty)
-                                     .Replace("ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦", string.Empty)
+                                     .Replace("…", string.Empty)
                                      .Replace("...", string.Empty)
-                                     .Replace("ÃƒÂ¢Ã¢â‚¬â€œÃ‚Â¾", string.Empty)
+                                     .Replace("▾", string.Empty)
                                      .Replace(".", string.Empty)
                                      .Trim()
                                      .ToLowerInvariant();

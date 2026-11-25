@@ -18,7 +18,7 @@ public sealed partial class UnicodeExplorerView
 {
     private bool _siloHooked;
 
-    private Window? DialogOwner => FloatingWindow ?? Window.GetWindow(this);
+    internal Window? DialogOwner => Window.GetWindow(this);
 
     private void HookSilo()
     {
@@ -30,17 +30,12 @@ public sealed partial class UnicodeExplorerView
         LoadTray();
         LoadColors();
         LoadSettings();
-        UpdateDesignMenus();
-        AppDesignLevel.Instance.PropertyChanged += OnDesignLevelChanged;
-        _saved.Attach();
     }
 
     private void UnhookSilo()
     {
         if (!_siloHooked) return;
         _siloHooked = false;
-        _saved.Detach();
-        AppDesignLevel.Instance.PropertyChanged -= OnDesignLevelChanged;
         if (App.Instance is { } app) app.ActiveSiloChanged -= OnActiveSiloChanged;
     }
 
@@ -53,7 +48,6 @@ public sealed partial class UnicodeExplorerView
                                    LoadTray();
                                    LoadColors();
                                    LoadSettings();
-                                   _saved.RefreshSoon();
                                });
     }
 
@@ -367,14 +361,7 @@ public sealed partial class UnicodeExplorerView
         ShortcutManagerWindow.ShowFor(DialogOwner, CollectSaved);
     }
 
-    // ---- the Library tab (it was called Saved) ---------------------------------------------------------------------------------------------
-
-    private SavedItemsPanel BuildSaved()
-    {
-        var panel = new SavedItemsPanel(() => DialogOwner, CollectSaved, text => LookUp(text), Say);
-        panel.CountChanged += (_, _) => UpdatePartTitle(LibraryPaneKey);
-        return panel;
-    }
+    // ---- the Lab's Library lists what was saved -------------------------------------------------------------------
 
     private void ShowSaved()
     {
@@ -382,9 +369,9 @@ public sealed partial class UnicodeExplorerView
     }
 
     /// <summary>Puts what was saved in the collection, and shows the collection.</summary>
-    private void CollectSaved(string what, IReadOnlyList<CodePoint> codePoints)
+    internal void CollectSaved(string what, IReadOnlyList<CodePoint> codePoints)
     {
-        BringCollectionForward();
+        BringForward(CollectionPaneKey);
         AddMany(codePoints.Select(c => c.Value), what);
     }
 }

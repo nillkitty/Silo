@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Globalization;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
@@ -16,7 +16,16 @@ public enum ConstructKind
     /// <summary>An edge between two classes: inheritance or inclusion of an auxiliary class (today's <c>MvTypeHierarchy</c>).</summary>
     Relation,
     Unit,
-    UnitRelation
+    UnitRelation,
+
+    /// <summary>The rules of a protocol the draft defines: how its combinators are written and how their ids are hashed (<see cref="ProtocolRules" />).</summary>
+    Protocol,
+
+    /// <summary>A constructor of a protocol type (a TL combinator under <c>---types---</c>, a Telefrag.Storage combinator): its id, parameters and type.</summary>
+    Constructor,
+
+    /// <summary>A function of a protocol (a TL combinator under <c>---functions---</c>): its id, parameters and what it returns.</summary>
+    Function
 }
 
 /// <summary>Where a draft is promoted to.</summary>
@@ -33,6 +42,10 @@ public static class ConstructKinds
 {
     public static IReadOnlyList<ConstructKind> All { get; } = Enum.GetValues<ConstructKind>();
 
+    /// <summary>The kinds a person adds by hand, in the order the Add menu lists them (a type relation is made by joining two classes).</summary>
+    public static IReadOnlyList<ConstructKind> Addable { get; } =
+        [ConstructKind.Class, ConstructKind.Attribute, ConstructKind.Enum, ConstructKind.Syntax, ConstructKind.Unit, ConstructKind.UnitRelation, ConstructKind.Constructor, ConstructKind.Function, ConstructKind.Protocol];
+
     /// <summary>What to call one of them on screen.</summary>
     public static string Title(this ConstructKind kind)
     {
@@ -45,6 +58,9 @@ public static class ConstructKinds
                    ConstructKind.Relation     => "Type Relation",
                    ConstructKind.Unit         => "Unit",
                    ConstructKind.UnitRelation => "Unit Relation",
+                   ConstructKind.Protocol     => "Protocol",
+                   ConstructKind.Constructor  => "Constructor",
+                   ConstructKind.Function     => "Function",
                    _                          => kind.ToString()
                };
     }
@@ -72,6 +88,9 @@ public static class ConstructKinds
                    ConstructKind.Relation     => "HierarchyStructure",
                    ConstructKind.Unit         => "Ruler",
                    ConstructKind.UnitRelation => "Sequence",
+                   ConstructKind.Protocol     => "Settings",
+                   ConstructKind.Constructor  => "Cube",
+                   ConstructKind.Function     => "Function",
                    _                          => "Cube"
                };
     }
@@ -124,6 +143,15 @@ public static class ConstructKinds
             case "unitrel" or "unitrelations":
                 kind = ConstructKind.UnitRelation;
                 return true;
+            case "ctor" or "ctors" or "combinator" or "combinators" or "constructors":
+                kind = ConstructKind.Constructor;
+                return true;
+            case "fn" or "func" or "method" or "methods" or "rpc" or "functions":
+                kind = ConstructKind.Function;
+                return true;
+            case "tl" or "protocols" or "rules":
+                kind = ConstructKind.Protocol;
+                return true;
         }
 
         return false;
@@ -165,7 +193,7 @@ public sealed class SchemaConstruct
     [JsonProperty("props", DefaultValueHandling = DefaultValueHandling.Ignore)]
     public Dictionary<string, string> Props { get; set; } = new(StringComparer.Ordinal);
 
-    /// <summary>For an enum: its known values, in order.</summary>
+    /// <summary>For an enum: its known values, in order. For a constructor or function: its parameters (name, type, what it is), in order.</summary>
     [JsonProperty("values", DefaultValueHandling = DefaultValueHandling.Ignore)]
     public List<SchemaValue> Values { get; set; } = [];
 

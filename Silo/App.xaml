@@ -63,14 +63,26 @@
                         <ControlTemplate TargetType="{x:Type converters:AppIcon}">
                             <!-- A sized cell with the Path stretched to it: a Viewbox around a stretched Path clipped the edges of some glyphs. -->
                             <Grid Width="{TemplateBinding Size}" Height="{TemplateBinding Size}">
-                                <Path Data="{TemplateBinding Icon}"
+                                <Path x:Name="Glyph"
+                                      Data="{TemplateBinding Icon}"
                                       Stretch="Uniform"
                                       HorizontalAlignment="Center"
                                       VerticalAlignment="Center"
                                       Fill="{TemplateBinding Foreground}"
                                       Stroke="{TemplateBinding Foreground}"
                                       StrokeThickness="{TemplateBinding StrokeThickness}" />
+                                <!-- A two-tone icon (Design/IconAccents.cs): the body in the Foreground, the accent in its own colour. -->
+                                <converters:TwoToneGlyph x:Name="TwoTone"
+                                                         Visibility="Collapsed"
+                                                         Icon="{TemplateBinding Icon}"
+                                                         Fill="{TemplateBinding Foreground}" />
                             </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="HasAccent" Value="True">
+                                    <Setter TargetName="Glyph" Property="Visibility" Value="Collapsed" />
+                                    <Setter TargetName="TwoTone" Property="Visibility" Value="Visible" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>

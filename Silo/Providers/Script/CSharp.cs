@@ -11,7 +11,7 @@ namespace Silo.Providers.Script;
 ///     <c>Progress(x)</c>, <c>Warning(x)</c>, <c>Error(x)</c>, <c>WriteLine(x)</c>, <c>Output(x)</c>.
 /// </summary>
 [Transient(typeof(IScriptProvider))]
-public class CSharp : IScriptProvider, IInProcScriptHost
+public partial class CSharp : IScriptProvider, IInProcScriptHost
 {
     public string? DisplayName       => "C# Script";
     public string  FileExtension     => "csx";
@@ -24,7 +24,7 @@ public class CSharp : IScriptProvider, IInProcScriptHost
         return new CSharpContext();
     }
 
-    private sealed class CSharpContext : ScriptContextBase
+    private sealed partial class CSharpContext : ScriptContextBase
     {
         private static readonly ScriptOptions BaseOptions = ScriptOptions.Default
             .WithReferences(GetReferences())
@@ -41,17 +41,24 @@ public class CSharp : IScriptProvider, IInProcScriptHost
             }
 
             Host.Vars[name] = value;
-            _pending[name]  = value.GetType();
+            lock (_pending) _pending[name] = value.GetType();
             return true;
         }
 
         protected override async Task<ScriptResult> ExecuteAsync(string script, CancellationToken cancel)
         {
-            if (_pending.Count > 0)
+            string? declarations = null;
+            lock (_pending)
             {
-                var declarations = string.Join("\n", _pending.Select(p =>
-                    $"var {p.Key} = ({TypeName(p.Value)})Vars[\"{p.Key}\"];"));
-                _pending.Clear();
+                if (_pending.Count > 0)
+                {
+                    declarations = Declarations();
+                    _pending.Clear();
+                }
+            }
+
+            if (declarations is not null)
+            {
 
                 var declared = await StepAsync(declarations, cancel);
                 if (declared.IsFailed)

@@ -98,17 +98,24 @@ public static class MainWindowState
     {
         var screen = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth,
                               SystemParameters.VirtualScreenHeight);
-        if (Fit(Read(), screen) is not { } frame) return;
+        // Settings ▸ User Settings ▸ Personalization ▸ Layouts
+        var prefs = Silo.Settings.UserSettings.Personalization.Value;
+        var saved = Read();
+        if (Fit(saved, screen) is not { } frame) return;
+        if (!prefs.ForceOnScreen) frame = frame with { Left = saved!.Left, Top = saved.Top };
 
-        window.Width  = frame.Width;
-        window.Height = frame.Height;
-        if (frame is { Left: { } left, Top: { } top })
+        if (prefs.SaveWindowPosition)
         {
-            window.WindowStartupLocation = WindowStartupLocation.Manual;
-            window.Left                  = left;
-            window.Top                   = top;
+            window.Width  = frame.Width;
+            window.Height = frame.Height;
+            if (frame is { Left: { } left, Top: { } top })
+            {
+                window.WindowStartupLocation = WindowStartupLocation.Manual;
+                window.Left                  = left;
+                window.Top                   = top;
+            }
         }
 
-        if (frame.Maximized) window.WindowState = WindowState.Maximized;
+        if (prefs.SaveWindowState && frame.Maximized) window.WindowState = WindowState.Maximized;
     }
 }

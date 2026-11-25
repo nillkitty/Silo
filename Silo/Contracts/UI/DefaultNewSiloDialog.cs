@@ -86,6 +86,7 @@ public class DefaultNewSiloDialog : INewSiloDialog
 
         private readonly TextBox _path = new() { VerticalContentAlignment = VerticalAlignment.Center };
         private readonly List<SiloTemplate> _templates;
+        private readonly ComboBox           _mode = new() { MinWidth = 120, ToolTip = "How the Silo presents itself; View ▸ Project Mode changes it later" };
         private readonly TextBlock _title = new() { FontSize = 20, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         private readonly Window _window;
 
@@ -106,6 +107,7 @@ public class DefaultNewSiloDialog : INewSiloDialog
             var root = new Grid { Margin                       = new Thickness(16) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -151,7 +153,19 @@ public class DefaultNewSiloDialog : INewSiloDialog
             where.Children.Add(_browse);
             Place(root, where, 2);
 
-            Place(root, _message, 3);
+            // Project mode: [ Default v ]  what it is
+            var mode = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+            mode.Children.Add(new TextBlock { Text = "Project mode:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+            foreach (var m in SiloProjectMode.All) _mode.Items.Add(m);
+            _mode.SelectedIndex = 0;
+            var modeNote = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), TextWrapping = TextWrapping.Wrap, Opacity = 0.7 };
+            _mode.SelectionChanged += (_, _) => modeNote.Text = (_mode.SelectedItem as SiloProjectMode)?.Description;
+            modeNote.Text = SiloProjectMode.Default.Description;
+            mode.Children.Add(_mode);
+            mode.Children.Add(modeNote);
+            Place(root, mode, 3);
+
+            Place(root, _message, 4);
 
             var buttons = new StackPanel
                           {
@@ -164,7 +178,7 @@ public class DefaultNewSiloDialog : INewSiloDialog
                                      Content = "Cancel", Padding = new Thickness(18, 4, 18, 4),
                                      Margin  = new Thickness(8,                      0, 0,  0), IsCancel = true
                                  });
-            Place(root, buttons, 4);
+            Place(root, buttons, 5);
 
             return root;
         }
@@ -384,7 +398,7 @@ public class DefaultNewSiloDialog : INewSiloDialog
             if (!TryGetPath(out var full, out _) || Selected is not { } t) return;
 
             s_lastFolder         = IoPath.GetDirectoryName(full);
-            _result              = new NewSiloResult(false, full, ReferenceEquals(t, Blank) ? null : t);
+            _result              = new NewSiloResult(false, full, ReferenceEquals(t, Blank) ? null : t, (_mode.SelectedItem as SiloProjectMode)?.Key);
             _window.DialogResult = true;
         }
 
@@ -418,7 +432,13 @@ public class DefaultNewSiloDialog : INewSiloDialog
             _window.Loaded    += (_, _) => _list.Focus();
 
             foreach (var t in _templates) _list.Items.Add(ListItem(t));
-            _list.SelectedIndex = 0;
+
+            // the template the person chose as the default (Settings ▸ User Settings ▸ Personalization), else Blank
+            var prefs = Silo.Settings.UserSettings.Personalization.Value;
+            int chosen = prefs.UseDefaultTemplate
+                             ? _templates.FindIndex(t => string.Equals(t.Name, prefs.DefaultTemplate, StringComparison.OrdinalIgnoreCase))
+                             : -1;
+            _list.SelectedIndex = Math.Max(chosen, 0);
         }
     }
 }

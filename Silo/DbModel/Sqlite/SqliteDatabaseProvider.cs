@@ -125,6 +125,18 @@ public sealed partial class SqliteDatabaseProvider : IDatabaseProvider, IDatabas
             using var cmd = _conn.CreateCommand();
             cmd.CommandText = EntitySchema.BuildCreateTableSql(info, alias, _layout);
             cmd.ExecuteNonQuery();
+
+            // a World made by an older build has the table without the columns added since
+            try
+            {
+                SchemaUpgrade.AddMissingColumns(_conn, _layout.Table(alias, info.TableName),
+                                                info.Columns.Where(c => c.Property != info.IdProperty)
+                                                    .Select(c => (c.ColumnName, EntitySchema.SqlTypeAffinity(c.Property.PropertyType, c.Kind))));
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Could not bring the {table} table of {alias} up to date", info.TableName, alias);
+            }
         }
     }
 
@@ -282,6 +294,7 @@ public sealed partial class SqliteDatabaseProvider : IDatabaseProvider, IDatabas
                       WorldField wf    => wf.World?.Key,
                       WorldMapping wm  => wm.World?.Key,
                       WorldSync ws     => ws.World?.Key,
+                      CsObj cs         => cs.World?.Key,
                       FieldMapping fm  => fm.Field?.World?.Key,
                       AuthoredTable at => at.World?.Key,
                       _                => null

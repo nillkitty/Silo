@@ -1,0 +1,22 @@
+Prefix,SID Prefix,Remarks,Example
+(None),S-1-1-X,"""World Authority"" (named by Microsoft) - contains Everyone",Everyone
+(None),S-1-2-X,Local Authority,LOCAL
+(None),S-1-3-X,Creator Authority,CREATOR OWNER
+<Machine Name>,S-1-5-21-X,Local Machine Authority,COMPUTERNAME\WinPCap Users
+BUILTIN,S-1-5-32-X,Built-in Authority,BUILTIN\Users
+NT AUTHORITY,S-1-5-N,"NT Authority (Windows WKSP), contains SYSTEM and LOCAL/NETWORK SERVICE",NT AUTHORITY\SYSTEM
+NT SERVICE,S-1-5-80-N,Contains dynamic per-SERVICE SIDs (NT SERVICE\WuAuSvc),NT SERVICE\MSSQLSERVER
+,,,
+<WORLD>,S-1-66-X,Silo per-world authority,CONTOSO\World Objects
+NU,S-1-67-X,NuGet authority (NU),"NU\System.Management,10.x"
+SILO,S-1-68-X,Current silo authority (SILO),SILO\Silo Admins
+MV,S-1-69-X,Silo metaverse authority (MV),MV\MV Admins
+SILO-JOBS,S-1-701-X,Silo sync job authority (SILO-JOB),SILO-JOB\CONTOSO DI-DS
+SILO-CONNECTORS,S-1-702-X,"Silo connector authority (SILO-CONN-TYPE, SILO-CONNECTOR, SILO-CONNECTION)",SILO-CONNECTOR\LDAP
+SILO-FEATURES,S-1-703-X,"Silo feature flag authority (SILO-FEATURE-ON, SILO-FEATURE-OFF)",SILO-FEATURE-ON\MV-EXPORT
+SILO-RUNTIME,S-1-704-X,"Silo runtime authority (SILO-MODE, SILO-TYPE, SILO-NAMESPACE, SILO-TYPE-PROVIDER)",SILO-TYPE-PROVIDER\dyn
+SILO-URI2,S-1-705-X,"Silo private URI lineage authority (SILO-URI-SEGMENT, SILO-URI-SCHEME)",SILO-URI-SEGMENT\HKEY_LOCAL_MACHINE
+SILO-NODES,S-1-707-X,Silo Selected node dynamic SID authority (SILO-NODE-*),SILO-NODE-ID\047A8C44
+SILO-EXE,S-1-757-X,Silo per-binary dynamic SID authority (SILO-EXE),SILO-EXE\Silo
+SILO-WORLD,S-1-766-X,Silo WORLD context authority (SILO-WORLD),SILO-WORLD\CONTOSO
+WKSP,S-1-777-X,Silo Well-Known Security Principal authority (WKSP),WKSP\Silo Owner

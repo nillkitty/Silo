@@ -26,9 +26,12 @@
     <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.DisableStylusAndTouchSupport" Value="true" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="DuckDB.NET.Data.Full" Version="1.5.6.1" />
     <PackageReference Include="easywindowsterminalcontrol" Version="1.0.38" />
     <PackageReference Include="LibGit2Sharp" Version="0.32.0" />
+    <PackageReference Include="LTRData.DiscUtils" Version="1.0.91" />
     <PackageReference Include="Microsoft.ApplicationInsights" Version="2.23.0" />
+    <PackageReference Include="MimeKit" Version="5.0.0" />
     <PackageReference Include="Serilog" Version="4.4.0" />
     <PackageReference Include="Serilog.Enrichers.Environment" Version="3.0.1" />
     <PackageReference Include="Serilog.Extensions.Logging" Version="10.0.0" />
@@ -129,6 +132,55 @@
   <PropertyGroup Condition="'$(Configuration)' != 'Release'">
     <SiloKeepDeps> -KeepDeps</SiloKeepDeps>
   </PropertyGroup>
+
+  <!--
+    Before the build copies to its output folder: stop the Silo.exe / Silo.com running from that folder, so the copy
+    does not fail with MSB3027 (file locked). It runs only once compiling has succeeded, so a broken build leaves Silo running. Copies running from anywhere else (an installed Silo, another
+    output folder) are left alone. Opt out with -p:SiloStopRunning=false.
+  -->
+  <UsingTask TaskName="SiloStopRunningTask" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <OutDir ParameterType="System.String" Required="true" />
+      <Name ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.Diagnostics" />
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        string dir = Path.GetFullPath(OutDir).TrimEnd('\\', '/');
+        foreach (Process p in Process.GetProcessesByName(Name))
+        {
+            using (p)
+            {
+                string path;
+                try { path = p.MainModule.FileName; }
+                catch (Exception) { continue; } // another user's or an elevated process: not ours to stop
+
+                if (!string.Equals(Path.GetDirectoryName(path), dir, StringComparison.OrdinalIgnoreCase)) continue;
+
+                Log.LogMessage(MessageImportance.High, "Stopping " + Path.GetFileName(path) + " (" + p.Id + ") so the build can replace it");
+                try
+                {
+                    p.Kill(); // netstandard: no Kill(entireProcessTree), and Silo starts no children that hold the output
+                    if (!p.WaitForExit(10000)) Log.LogWarning("{0} ({1}) did not exit within 10 s", Path.GetFileName(path), p.Id);
+                }
+                catch (Exception ex)
+                {
+                    Log.LogWarning("Could not stop {0} ({1}): {2}", Path.GetFileName(path), p.Id, ex.Message);
+                }
+            }
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="SiloStopRunning" BeforeTargets="_CopyFilesMarkedCopyLocal;_CopyOutOfDateSourceItemsToOutputDirectory;CopyFilesToOutputDirectory"
+          Condition="'$(OS)' == 'Windows_NT' and '$(DesignTimeBuild)' != 'true' and '$(SiloStopRunning)' != 'false'">
+    <SiloStopRunningTask OutDir="$(MSBuildProjectDirectory)\$(OutDir)" Name="$(AssemblyName)" Condition="!$([System.IO.Path]::IsPathRooted('$(OutDir)'))" />
+    <SiloStopRunningTask OutDir="$(OutDir)" Name="$(AssemblyName)" Condition="$([System.IO.Path]::IsPathRooted('$(OutDir)'))" />
+  </Target>
 
   <Target Name="SiloStubs" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT' and '$(DesignTimeBuild)' != 'true'">
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\tools\PostBuild.ps1&quot; -OutDir &quot;$(OutDir.TrimEnd('\'))&quot; -Name &quot;$(AssemblyName)&quot;$(SiloKeepDeps)" ContinueOnError="true" />

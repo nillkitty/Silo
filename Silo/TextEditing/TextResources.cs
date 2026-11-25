@@ -257,9 +257,7 @@ public sealed class StoredTextResource(IStoredStore store, string key, StoredSco
 
     public string StoredKey => key;
 
-    public override string Title => key.StartsWith(SiloTextDocument.KeyPrefix, StringComparison.OrdinalIgnoreCase)
-                                        ? key[SiloTextDocument.KeyPrefix.Length..]
-                                        : key;
+    public override string Title => SiloTextDocument.NameOf(key);
 
     public override Task<TextContent> LoadAsync(CancellationToken cancel = default)
     {
@@ -426,6 +424,16 @@ public sealed class SiloTextDocument
 
     public string? Name { get; set; }
     public string? Text { get; set; }
+
+    /// <summary>The name in a key: what follows <see cref="KeyPrefix" /> or a script's or text snippet's prefix; the key itself otherwise.</summary>
+    public static string NameOf(string key)
+    {
+        foreach (string prefix in (string[])[KeyPrefix, global::Silo.Notebooks.SiloDocumentKind.Scripts.Prefix, global::Silo.Notebooks.SiloDocumentKind.Snippets.Prefix])
+            if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return key[prefix.Length..];
+
+        return key;
+    }
 }
 
 /// <summary>Reading a stored language name back.</summary>

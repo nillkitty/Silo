@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text;
 using Silo.DbModel.Meta;
 
@@ -62,6 +62,11 @@ public static class SchemaText
                 return $"{c.Name}: {string.Join("; ", u)}";
             case ConstructKind.UnitRelation:
                 return $"{c.Name}: {(c.Has("unit") ? "unit " + c.Get("unit") : "no unit")}{(c.Has("next") ? "; then " + c.Get("next") : string.Empty)}{(c.Has("scale") ? "; scale " + c.Get("scale") : string.Empty)}";
+            case ConstructKind.Constructor:
+            case ConstructKind.Function:
+                return ProtocolHash.Declaration(c, ProtocolRules.Of(draft));
+            case ConstructKind.Protocol:
+                return $"{c.Name}: {c.Get("style", ProtocolRules.TlStyle)}{(c.Has("layer") ? ", layer " + c.Get("layer") : string.Empty)}; ids hash \"{c.Get("hashInput", ProtocolRules.Preset(c.Get("style")).HashInput)}\"";
             default:
                 return c.Name;
         }
@@ -197,9 +202,47 @@ public static class SchemaLibrary
         ("People: a class hierarchy with an enum and a syntax", People),
         ("Orders: a key, an enum and a syntax for codes", Orders),
         ("Units: bytes, kilo and mega", Units),
-        ("Directory: a relative and an absolute key", Directory)
+        ("Directory: a relative and an absolute key", Directory),
+        ("MTProto: a TL protocol with flags, vectors and functions", MtProto),
+        ("Telefrag.Storage: combinators hashed from storage names", TelefragStorage)
     ];
 
+    /// <summary>A small TL protocol in MTProto's way: ids hashed from the declarations (written ones checked against them).</summary>
+    private static SchemaDraft MtProto()
+    {
+        var d = new SchemaDraft { Name = "MTProto sample", Description = "A few MTProto combinators: try changing a parameter and watch its id" };
+        ProtocolRules.Apply(d.Add(ConstructKind.Protocol, "MTProto"), ProtocolRules.TlStyle);
+        d.Find(ConstructKind.Protocol, "MTProto")!.Set("layer", "1");
+        TlText.Read("""
+                    boolFalse#bc799737 = Bool;
+                    boolTrue#997275b5 = Bool;
+                    vector#1cb5c415 {t:Type} # [ t ] = Vector t;
+                    msgs_ack#62d6b459 msg_ids:Vector<long> = MsgsAck;
+                    userEmpty#d3bc4b7a id:long = User;
+                    user flags:# self:flags.10?true id:long first_name:flags.1?string username:flags.3?string photo:flags.5?UserProfilePhoto = User;
+                    userProfilePhotoEmpty#4f11bae1 = UserProfilePhoto;
+                    userProfilePhoto flags:# photo_id:long dc_id:int = UserProfilePhoto;
+                    ---functions---
+                    users.getUsers id:Vector<InputUser> = Vector<User>;
+                    help.getConfig = Config;
+                    """, d, ProtocolRules.Tl);
+        return d;
+    }
+
+    /// <summary>Telefrag.Storage combinators: each id the CRC32 of the storage type name (lower case) and its field types.</summary>
+    private static SchemaDraft TelefragStorage()
+    {
+        var d = new SchemaDraft { Name = "Storage sample", Description = "Telefrag.Storage combinators, as StorageManager.ExportSchema writes them" };
+        ProtocolRules.Apply(d.Add(ConstructKind.Protocol, "Storage"), ProtocolRules.StorageStyle);
+        TlText.Read("""
+                    userId id:Int64 = UserId
+                    customer id:Int64 name:String created:DateTime = Customer
+                    order id:Int64 customer:UserId total:Decimal lines:List<OrderLine> = Order
+                    orderLine sku:String quantity:Int32 = OrderLine
+                    """, d, ProtocolRules.Storage);
+        d.Find(ConstructKind.Constructor, "customer")!.Set("owner", "contoso.customer");
+        return d;
+    }
     private static SchemaConstruct Attr(SchemaDraft d, string name, string type, string? flags = null, string? syntax = null, string? display = null)
     {
         var a = d.Add(ConstructKind.Attribute, name);

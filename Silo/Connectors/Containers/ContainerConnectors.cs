@@ -22,7 +22,7 @@ public class ArchiveConnector : IConnector, IUriConnector, IConnectorUi
     public Exception?          LastError { get; private set; }
     public List<object>        Metadata  { get; } = [];
 
-    public string? Description => "The files and folders inside a zip, tar, ISO image or cabinet file";
+    public string? Description => "The files and folders inside an archive, a disc or disk image (ISO, VHD, VHDX, VMDK, WIM, SquashFS), a mailbox, a mail message or a registry hive";
 
     public IConnection CreateConnection(ConnectionRequest crq)
     {
@@ -47,7 +47,7 @@ public class ArchiveConnector : IConnector, IUriConnector, IConnectorUi
     {
         string? path = ContainerUris.PathOf(uri);
         if (path is null) return "That does not name a file.";
-        if (ContainerFormats.For(path) is null) return $"\"{Path.GetFileName(path)}\" is not a zip, tar, ISO or cabinet file.";
+        if (ContainerFormats.For(path) is null) return $"\"{Path.GetFileName(path)}\" is not a container file (an archive, disc or disk image, mailbox or message) this connector opens.";
         return IOFile.Exists(path) ? null : $"\"{path}\" does not exist.";
     }
 
@@ -65,7 +65,7 @@ public class ArchiveConnector : IConnector, IUriConnector, IConnectorUi
     private UriCheck Check(string? text)
     {
         return ContainerUris.Check(text, ContainerUris.ArchiveScheme, this,
-                                   path => ContainerFormats.For(path) is null ? $"\"{Path.GetFileName(path)}\" is not a zip, tar, ISO or cabinet file." : null);
+                                   path => ContainerFormats.For(path) is null ? $"\"{Path.GetFileName(path)}\" is not a container file (an archive, disc or disk image, mailbox or message) this connector opens." : null);
     }
 
     /// <summary>Asks for a container file to open, or (<paramref name="create" />) where to make a new, empty one, and makes it.</summary>

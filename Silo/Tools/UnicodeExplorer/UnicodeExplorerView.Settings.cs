@@ -5,21 +5,17 @@ using Silo.Unicode;
 namespace Silo.Tools.UnicodeExplorer;
 
 /// <summary>
-///     The explorer's own choices (see <see cref="ExplorerSettings" />): which blocks are switched off, how marks are colored, list or grid, which panes
-///     are shown. Kept in the Silo; what the menus show is read from here when they open.
+///     The explorer's own choices (see <see cref="ExplorerSettings" />): which blocks are switched off, how marks are colored, list or grid. Kept in
+///     the Silo; what the menus show is read from here when they open. (Which panes are shown is the Lab window's layout.)
 /// </summary>
 public sealed partial class UnicodeExplorerView
 {
     private const string SettingsKey        = "unicodeexplorer:settings";
     private const string LegacyHideGlyphKey = "unicodeexplorer:hideglyphless"; // before the Glyph Filter menu: "yes" or "no"
-    private const double DefaultInspectorWidth = 340;
-    private const double DefaultBottomHeight   = 210;
 
     private ExplorerSettings _settings = new();
     private CodePointSet?    _disabledBlocks;     // the code points of the blocks that are switched off; null when none is
     private bool             _settingsLoading;
-    private double           _inspectorWidth = DefaultInspectorWidth;
-    private double           _bottomHeight   = DefaultBottomHeight;
 
     // ---- keeping them --------------------------------------------------------------------------------------------
 
@@ -88,7 +84,6 @@ public sealed partial class UnicodeExplorerView
         _view.ListMode  = _settings.ListView;
         _view.CellSize  = _settings.GlyphSize;
         _view.ColorMode = _settings.ColorMode;
-        ApplyPanes();
         if (_tray.Count > 0) RefreshTray();
         UpdateColorStrip();
     }
@@ -166,74 +161,4 @@ public sealed partial class UnicodeExplorerView
         UpdateColorStrip();
     }
 
-    // ---- panes ---------------------------------------------------------------------------------------------------
-
-    /// <summary>Shows and hides the parts of the window the View menu switches: the code point list, the details, and the tabs below.</summary>
-    private void ApplyPanes()
-    {
-        if (_middle is null) return;
-
-        bool list = _settings.ShowCodepoints, details = _settings.ShowDetails;
-
-        // remember how wide the details were before the list goes (it takes the whole width then, and the width comes back with the list)
-        if (_inspector.Visibility == Visibility.Visible && _middle.ColumnDefinitions[0].Width.IsStar && _middle.ColumnDefinitions[2].ActualWidth > 0)
-            _inspectorWidth = _middle.ColumnDefinitions[2].ActualWidth;
-
-        _browser.Visibility   = list ? Visibility.Visible : Visibility.Collapsed;
-        _inspector.Visibility = details ? Visibility.Visible : Visibility.Collapsed;
-        _vsplit.Visibility    = list && details ? Visibility.Visible : Visibility.Collapsed;
-
-        var browserColumn   = _middle.ColumnDefinitions[0];
-        var inspectorColumn = _middle.ColumnDefinitions[2];
-        browserColumn.Width       = list ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        browserColumn.MinWidth    = list ? 260 : 0;
-        _middle.ColumnDefinitions[1].Width = GridLength.Auto;
-        inspectorColumn.Width     = !details ? new GridLength(0) : list ? new GridLength(_inspectorWidth) : new GridLength(1, GridUnitType.Star);
-        inspectorColumn.MinWidth  = details && list ? 220 : 0;
-
-        // the tabs below
-        // a tab whose contents are undocked has a pane of its own (see .Dock)
-        bool anyTab = false;
-        foreach (var part in _parts)
-        {
-            bool here = part.IsShown(_settings) && part.Pane is null;
-            part.Tab.Visibility = here ? Visibility.Visible : Visibility.Collapsed;
-            anyTab |= here;
-        }
-
-        if (_bottomTabs.SelectedItem is TabItem { Visibility: not Visibility.Visible } || _bottomTabs.SelectedItem is null)
-            _bottomTabs.SelectedItem = _parts.Select(p => p.Tab).FirstOrDefault(t => t.Visibility == Visibility.Visible);
-
-        bool anyTop = list || details;
-        var bottomRow = _rootGrid.RowDefinitions[3];
-        if (bottomRow.ActualHeight > 0 && anyTop && anyTab && bottomRow.Height.IsAbsolute) _bottomHeight = bottomRow.Height.Value;
-
-        _bottomTabs.Visibility = anyTab ? Visibility.Visible : Visibility.Collapsed;
-        _hsplit.Visibility     = anyTop && anyTab ? Visibility.Visible : Visibility.Collapsed;
-        _middle.Visibility     = anyTop ? Visibility.Visible : Visibility.Collapsed;
-        _rootGrid.RowDefinitions[1].Height    = anyTop ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        _rootGrid.RowDefinitions[1].MinHeight = anyTop ? 120 : 0;
-        bottomRow.Height    = !anyTab ? new GridLength(0) : anyTop ? new GridLength(_bottomHeight) : new GridLength(1, GridUnitType.Star);
-        bottomRow.MinHeight = anyTab && anyTop ? 110 : 0;
-    }
-
-    private void SetPane(Action<ExplorerSettings> change)
-    {
-        change(_settings);
-        SaveSettings();
-        ApplyPanes();
-    }
-
-    /// <summary>View &gt; Reset Inner Layout: every pane shown, at the sizes it starts with.</summary>
-    private void ResetInnerLayout()
-    {
-        _settings.ShowCodepoints = _settings.ShowDetails = _settings.ShowCollection = _settings.ShowGenerators = _settings.ShowSaved = true;
-        _inspectorWidth = DefaultInspectorWidth;
-        _bottomHeight   = DefaultBottomHeight;
-        SaveSettings();
-        ApplyPanes();
-        _middle.ColumnDefinitions[2].Width = new GridLength(DefaultInspectorWidth);
-        _rootGrid.RowDefinitions[3].Height = new GridLength(DefaultBottomHeight);
-        Say("The panes are back at their starting sizes.");
-    }
 }

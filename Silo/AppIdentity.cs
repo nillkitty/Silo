@@ -59,13 +59,6 @@ public class AppIdentity : IAppIdentity
         return App.Require<BrandedAppIdentity>();
     }
 
-    public AppIdentity()
-    {
-        DefaultAppIcon = IconRef.FromUri(new Uri("pack://application:,,,/Silo;component/Assets/Silo.ico", UriKind.Absolute));
-
-        UserAccentColor = ReadWindowsAccent();
-    }
-
     /// <summary>
     ///     The accent color the user picked in Windows: DWM's <c>AccentColor</c> (stored as 0xAABBGGRR), else its
     ///     <c>ColorizationColor</c> (0xAARRGGBB); null when neither can be read. Read once, at startup.
@@ -76,7 +69,7 @@ public class AppIdentity : IAppIdentity
         {
             using var dwm = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\DWM");
             Color c;
-            if (dwm?.GetValue("AccentColor") is int abgr) c = Color.FromRgb((byte)abgr, (byte)(abgr >> 8), (byte)(abgr >> 16));
+            if (dwm?.GetValue("AccentColor") is int abgr) c            = Color.FromRgb((byte)abgr, (byte)(abgr >> 8), (byte)(abgr >> 16));
             else if (dwm?.GetValue("ColorizationColor") is int argb) c = Color.FromRgb((byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
             else return null;
 
@@ -89,6 +82,13 @@ public class AppIdentity : IAppIdentity
             return null; // no registry access: no user accent
         }
     }
+
+    public AppIdentity()
+    {
+        DefaultAppIcon = IconRef.FromUri(new Uri("pack://application:,,,/Silo;component/Assets/Silo.ico", UriKind.Absolute));
+
+        UserAccentColor = ReadWindowsAccent();
+    }
 }
 
 public interface IAppIdentity
@@ -97,8 +97,8 @@ public interface IAppIdentity
     IconRef? AppIcon         { get; }
     string   ApplicationName { get; }
     IconRef? BackgroundImage { get; }
-    object? CustomAboutBox  { get; }
-    object? SplashScreen    { get; }
+    object?  CustomAboutBox  { get; }
+    object?  SplashScreen    { get; }
 }
 
 [Singleton(typeof(BrandedAppIdentity))]

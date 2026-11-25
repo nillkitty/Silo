@@ -66,6 +66,22 @@ public sealed class RealmBadge : FrameworkElement
                                                         ]
                                                     });
 
+    /// <summary>
+    ///     The colour of a realm's badge, for the accent of the icon it sits on (<see cref="IconAccents.BrushProperty" />); null for
+    ///     none and for a world, whose badge is in the theme's text colour rather than a colour of its own.
+    /// </summary>
+    public static Brush? AccentFor(Realm realm)
+    {
+        return realm switch
+               {
+                   Realm.Global    => BlueBrush,
+                   Realm.Meta      => GreenBrush,
+                   Realm.Scratch   => OrangeBrush,
+                   Realm.Universal => PurpleBrush,
+                   _               => null
+               };
+    }
+
     public RealmBadge()
     {
         IsHitTestVisible = false;
@@ -235,5 +251,21 @@ public sealed class RealmBadge : FrameworkElement
     {
         freezable.Freeze();
         return freezable;
+    }
+}
+
+/// <summary>A node's <see cref="Realm" /> to its badge's colour (<see cref="RealmBadge.AccentFor" />), for an icon's accent.</summary>
+public sealed class RealmAccentConverter : System.Windows.Data.IValueConverter
+{
+    public static RealmAccentConverter Instance { get; } = new();
+
+    public object? Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
+    {
+        return value is Realm realm ? RealmBadge.AccentFor(realm) : null;
+    }
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
+    {
+        throw new NotSupportedException();
     }
 }

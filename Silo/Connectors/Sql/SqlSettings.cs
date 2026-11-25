@@ -53,8 +53,8 @@ public sealed class SqlAttempt
 ///     (true/false: encrypt the
 ///     link; trust the server certificate without checking it), <c>timeout</c> (seconds to wait to connect),
 ///     <c>readonly</c> (true: say
-///     the work is read only, for a server that routes it to a replica) and <c>app</c> (the application name the server
-///     sees).
+///     the work is read only, for a server that routes it to a replica), <c>app</c> (the application name the server
+///     sees) and <c>winauth</c> (when to sign in as the Windows user: see <see cref="WinAuthChoices" />).
 /// </remarks>
 public static class SqlSettings
 {
@@ -63,6 +63,40 @@ public static class SqlSettings
     ///     or the credential fails.
     /// </summary>
     public const WinAuthFlags DefaultWinAuth = WinAuthFlags.WinAuthWhenNoCreds | WinAuthFlags.WinAuthIfCredsFail;
+
+    /// <summary>
+    ///     The values of the <c>winauth</c> query parameter, what each means, and the flags it stands for. The first is what a
+    ///     URI without the parameter gets (<see cref="DefaultWinAuth" />).
+    /// </summary>
+    public static readonly IReadOnlyList<(string Value, string Label, WinAuthFlags Flags)> WinAuthChoices =
+    [
+        ("fallback", "Windows sign-in when there is no credential, or the credential is refused", DefaultWinAuth),
+        ("first",    "Windows sign-in first, then the credential",                               WinAuthFlags.WinAuthThenCreds | WinAuthFlags.WinAuthWhenNoCreds),
+        ("nocreds",  "Windows sign-in only when there is no credential",                         WinAuthFlags.WinAuthWhenNoCreds),
+        ("never",    "Never sign in as the Windows user (a credential is needed)",               WinAuthFlags.None)
+    ];
+
+    /// <summary>The Windows sign-in the URI asks for (its <c>winauth</c> parameter); null when it says nothing (or nothing known).</summary>
+    public static WinAuthFlags? WinAuthFromUri(Uri uri)
+    {
+        return Query(uri).TryGetValue("winauth", out string? value)
+                   ? WinAuthChoices.Where(c => string.Equals(c.Value, value, StringComparison.OrdinalIgnoreCase)).Select(c => (WinAuthFlags?)c.Flags).FirstOrDefault()
+                   : null;
+    }
+
+    /// <summary>
+    ///     <paramref name="uri" /> with its <c>winauth</c> parameter set to <paramref name="value" /> (one of
+    ///     <see cref="WinAuthChoices" />), or removed for the first, which is what no parameter means.
+    /// </summary>
+    public static Uri WithWinAuth(Uri uri, string value)
+    {
+        var parts = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+                       .Where(p => !p.Split('=')[0].Equals("winauth", StringComparison.OrdinalIgnoreCase))
+                       .ToList();
+        if (!string.Equals(value, WinAuthChoices[0].Value, StringComparison.OrdinalIgnoreCase)) parts.Add("winauth=" + Uri.EscapeDataString(value));
+
+        return new UriBuilder(uri) { Query = string.Join("&", parts) }.Uri;
+    }
 
     // "Login failed", "login from an untrusted domain", "not associated with a trusted connection", account disabled, password expired / must change
     private static readonly HashSet<int> AuthFailures = [18450, 18451, 18452, 18456, 18470, 18486, 18487, 18488];

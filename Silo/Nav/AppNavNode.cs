@@ -34,11 +34,17 @@ public sealed class AppNavNode : INotifyPropertyChanged, IOverridableNode, IComm
     /// <summary>The node's right-click menu (see <see cref="ContextCommands" />): open its view as the preview tab or as a tab of its own.</summary>
     public IEnumerable<ProvidedCommand> GetCommands()
     {
-        if (Opener is not { } open) yield break;
+        if (Opener is { } open)
+        {
+            yield return ProvidedCommand.From("nav.open", "_Open", () => open(false), placement: CommandPlacement.Menu) with { IsDefault = true };
+            yield return ProvidedCommand.From("nav.openTab", "Open as a _tab", () => open(true), placement: CommandPlacement.Menu);
+        }
 
-        yield return ProvidedCommand.From("nav.open", "_Open", () => open(false), placement: CommandPlacement.Menu) with { IsDefault = true };
-        yield return ProvidedCommand.From("nav.openTab", "Open as a _tab", () => open(true), placement: CommandPlacement.Menu);
+        foreach (var extra in Extras) yield return extra;
     }
+
+    /// <summary>Commands of the node's own (New Type…, Add Peer World…), shown in its right-click menu after Open.</summary>
+    public List<ProvidedCommand> Extras { get; } = [];
 
     /// <summary>
     ///     The child nodes. Observable, so a group can gain or lose children while it is on screen (the Silo's Worlds

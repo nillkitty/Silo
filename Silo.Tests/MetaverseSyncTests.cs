@@ -136,6 +136,99 @@ public class MetaverseSyncTests
     }
 
     [Test]
+    public void ImportStagesTheConnectorSpaceAndSyncClearsWhatIsPending()
+    {
+        var (db, store) = NewSilo();
+        var source   = new FakeSource("a", ("1", "Bolt", 5), ("2", "Nut", 7));
+        var absorbed = WorldSchemaAbsorber.Absorb(db, store, "fake-a", source);
+        var (type, fields) = absorbed.Types[0];
+        var sync = new InboundSync(db, store);
+        sync.EnsureMapping(absorbed.World, type, fields, "Part");
+        sync.EnsureJob(absorbed.World, type);
+        sync.EnsureJob(absorbed.World, type);
+
+        var imported = sync.Import(absorbed.World, type, source.GetObjects("Item"));
+        bool pendingBefore = store.ListItems<CsObj>("fake-a").All(c => c.State.HasFlag(CsObjState.PendingInboundSync));
+        var synced = sync.Sync(absorbed.World, type);
+        var gone   = sync.Import(absorbed.World, type, new FakeSource("a", ("1", "Bolt", 5)).GetObjects("Item"));
+
+        var cs   = store.ListItems<CsObj>("fake-a");
+        var runs = store.ListItems<SyncRun>();
+        Assert.Multiple(() =>
+                        {
+                            Assert.That(imported.Added, Is.EqualTo(2));
+                            Assert.That(pendingBefore, Is.True);
+                            Assert.That(synced.Projected, Is.EqualTo(2));
+                            Assert.That(gone.Gone, Is.EqualTo(1));
+                            Assert.That(cs.Single(c => c.Key == "2").State, Is.EqualTo(CsObjState.Gone));
+                            Assert.That(cs.Single(c => c.Key == "1").State, Is.EqualTo(CsObjState.None));
+                            Assert.That(cs.Single(c => c.Key == "1").Values["Name"], Is.EqualTo("Bolt"));
+                            Assert.That(runs.Select(r => r.Kind), Is.EqualTo(new[] { MovementKind.Import, MovementKind.Sync, MovementKind.Import }));
+                            Assert.That(runs.All(r => r.Status == SyncRunStatus.Succeeded && r.Ended is not null), Is.True);
+                            Assert.That(runs[1].MvType, Is.EqualTo("Part"));
+                            Assert.That(store.ListItems<WorldSync>("fake-a"), Has.Count.EqualTo(1));
+                        });
+    }
+
+    [Test]
+    public void AJoinToAnObjectLinkedFromTheSameWorldIsFaulted()
+    {
+        var (db, store) = NewSilo();
+        var source   = new FakeSource("a", ("1", "Bolt", 5), ("2", "Bolt", 6), ("", "NoKey", 1));
+        var absorbed = WorldSchemaAbsorber.Absorb(db, store, "fake-a", source);
+        var (type, fields) = absorbed.Types[0];
+        var sync = new InboundSync(db, store);
+        var (mapping, _) = sync.EnsureMapping(absorbed.World, type, fields, "Part");
+        mapping.Joining    = new JoinRules { Type = JoinType.FieldValueEquals, MvFieldName = "Name", WorldField = fields.First(f => f.Name == "Name") };
+        mapping.Projection = new ProjRules { Enabled = true };
+        db.AddItem(mapping);
+
+        var result = sync.Run(absorbed.World, type, source.GetObjects("Item"));
+        var again  = sync.Run(absorbed.World, type, source.GetObjects("Item"));
+
+        var cs = store.ListItems<CsObj>("fake-a");
+        Assert.Multiple(() =>
+                        {
+                            Assert.That(result.Projected, Is.EqualTo(1));
+                            Assert.That(result.Faulted, Is.EqualTo(2));
+                            Assert.That(cs.Single(c => c.Key == "2").Fault, Is.EqualTo(CsFault.JoinCollision));
+                            Assert.That(cs.Single(c => c.Key == "2").State, Is.EqualTo(CsObjState.PendingInboundSync));
+                            Assert.That(cs.Single(c => c.Key == "").Fault, Is.EqualTo(CsFault.InvalidIdentity));
+                            Assert.That(cs, Has.Count.EqualTo(3)); // the keyless object is replaced, not added again
+                            Assert.That(again.Faulted, Is.EqualTo(2));
+                            Assert.That(store.ListItems<MvObj>(), Has.Count.EqualTo(1));
+                        });
+    }
+
+    [Test]
+    public void TheSnapshotShowsPeersConnectorsAndFaults()
+    {
+        var (db, store) = NewSilo();
+        var source   = new FakeSource("a", ("1", "Bolt", 5), ("", "NoKey", 1));
+        var absorbed = WorldSchemaAbsorber.Absorb(db, store, "fake-a", source);
+        var (type, fields) = absorbed.Types[0];
+        var sync = new InboundSync(db, store);
+        sync.EnsureMapping(absorbed.World, type, fields, "Part");
+        sync.EnsureJob(absorbed.World, type);
+        sync.Run(absorbed.World, type, source.GetObjects("Item"));
+
+        var s     = Silo.Views.SyncViews.SyncSnapshot.Load(store);
+        var part  = s.MvTypes.Single();
+        var peer  = s.PeersOf(part).Single();
+        var world = s.Worlds.Single();
+        Assert.Multiple(() =>
+                        {
+                            Assert.That(part.Name, Is.EqualTo("Part"));
+                            Assert.That(s.CountOf(part), Is.EqualTo(1));
+                            Assert.That((peer.Total, peer.Connected, peer.Pending), Is.EqualTo((2, 1, 0)));
+                            Assert.That(world.Objects.Count(o => s.ConnectorOf(world, o) is not null), Is.EqualTo(1));
+                            Assert.That(world.Objects.Count(o => s.PendingOutbound(world, o)), Is.EqualTo(0));
+                            Assert.That(s.Jobs().Single().LastRun?.Kind, Is.EqualTo(MovementKind.Sync));
+                            Assert.That(s.PeerObjectsOf(part).Count(p => p.Obj.Fault != CsFault.None), Is.EqualTo(1));
+                        });
+    }
+
+    [Test]
     public void AFilterDecidesWhichObjectsProject()
     {
         var qty = new WorldField { Name = "Qty" };

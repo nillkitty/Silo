@@ -1,0 +1,7 @@
+[
+	{"id":1,"name":"Ada Lovelace","born":"1815-12-10","city":"London","score":98.5},
+	{"id":2,"name":"Alan Turing","born":"1912-06-23","city":"Wilmslow","score":97.25},
+	{"id":3,"name":"Grace Hopper","born":"1906-12-09","city":"New York","score":99.0},
+	{"id":4,"name":"Edsger Dijkstra","born":"1930-05-11","city":"Rotterdam","score":96.0},
+	{"id":5,"name":"Barbara Liskov, PhD","born":"1939-11-07","city":"Los Angeles, CA","score":95.75}
+]

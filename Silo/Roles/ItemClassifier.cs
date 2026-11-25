@@ -77,11 +77,12 @@ public static class ItemClassifier
     {
         var formats = item.FormatHint is null ? [] : Formats.ForFile(item.FormatHint).ToList();
 
-        // 1. by name
-        var     named  = formats.FirstOrDefault(f => f is IScriptProvider) ??
-                         formats.FirstOrDefault(f => f is IProgramFormat) ??
-                         formats.FirstOrDefault(f => f is IImageFormat)   ?? formats.FirstOrDefault();
-        string? format = named?.FileExtensions.FirstOrDefault()?.Trim().ToLowerInvariant();
+        // 1. by name (a program on the machine opening the extension says nothing of what is in the file: the content decides)
+        var     known  = formats.Where(f => f is not SystemMappedFileFormat).ToList();
+        var     named  = known.FirstOrDefault(f => f is IScriptProvider) ??
+                         known.FirstOrDefault(f => f is IProgramFormat) ??
+                         known.FirstOrDefault(f => f is IImageFormat)   ?? known.FirstOrDefault();
+        string? format = (named ?? formats.FirstOrDefault())?.FileExtensions.FirstOrDefault()?.Trim().ToLowerInvariant();
         ItemKind? kind = named switch
                          {
                              IScriptProvider => ItemKind.Script,
@@ -111,6 +112,8 @@ public static class ItemClassifier
 
     private static bool IsDataFormat(IFileFormat format)
     {
+        if (format is Providers.Format.Tables.ITableFile) return true;
+
         string type = format.ContentType;
         return type.Contains("json",             StringComparison.OrdinalIgnoreCase) || type.Contains("xml",  StringComparison.OrdinalIgnoreCase) ||
                type.Contains("yaml",             StringComparison.OrdinalIgnoreCase) || type.Contains("csv",  StringComparison.OrdinalIgnoreCase) ||

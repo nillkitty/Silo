@@ -1,0 +1,9 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    { "type": "Feature", "properties": { "name": "Space Needle", "height": 184 }, "geometry": { "type": "Point", "coordinates": [-122.3493, 47.6205] } },
+    { "type": "Feature", "properties": { "name": "Eiffel Tower", "height": 330 }, "geometry": { "type": "Point", "coordinates": [2.2945, 48.8584] } },
+    { "type": "Feature", "properties": { "name": "Central Park", "height": 0 },
+      "geometry": { "type": "Polygon", "coordinates": [[[-73.9819, 40.7681], [-73.9580, 40.8006], [-73.9493, 40.7968], [-73.9731, 40.7644], [-73.9819, 40.7681]]] } }
+  ]
+}

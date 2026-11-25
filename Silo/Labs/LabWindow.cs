@@ -313,7 +313,7 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
         // an empty menu item cannot open, so each holds a stand-in that is replaced when it opens
         AddMenu(menu, "_File", FillFileMenu);
         if (OwnMenu("edit") is not null || Sorted(LabMenuPlace.Edit).Count > 0) AddMenu(menu, "_Edit", FillEditMenu);
-        foreach (var own in LabMenus.SafeMenus(_session).Where(m => !IsMenu(m, "file") && !IsMenu(m, "edit")))
+        foreach (var own in LabMenus.SafeMenus(_session).Where(m => !IsMenu(m, "file") && !IsMenu(m, "edit") && !IsMenu(m, "view")))
         {
             var captured = own;
             AddMenu(menu, captured.Header, item => LabMenus.Fill(item, captured.Items, Wrap));
@@ -390,13 +390,16 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
     /// <summary>The icons of this window's buttons and menus: one per action, never one shared by two (see <see cref="LabIconScope" />).</summary>
     internal LabIconScope Icons { get; } = new();
 
-    /// <summary>The command with the icon this window gives its action (and its submenu's, each theirs).</summary>
+    /// <summary>
+    ///     The command with the icon this window gives its action (and its submenu's, each theirs). The submenu is projected as it is read, not copied:
+    ///     a session's submenu may be live (the Unicode Lab's blocks and scripts arrive after the window opens).
+    /// </summary>
     private ProvidedCommand Iconed(ProvidedCommand command)
     {
         return command with
                {
                    IconKey  = Icons.For(command.Header, LabMenus.IconFor(command)),
-                   Children = command.Children?.Select(Iconed).ToList()
+                   Children = command.Children is { } children ? new LabMenus.Projected(children, Iconed) : null
                };
     }
 
@@ -786,6 +789,26 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
 
     private void FillViewMenu(MenuItem menu)
     {
+        // the Lab's own view choices lead
+        if (OwnMenu("view") is { } own)
+        {
+            LabMenus.Fill(menu, own.Items, Wrap);
+            if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+        }
+
+        // a main view that is a pane of its own (it cannot be closed: choosing it brings it forward, wherever it floats)
+        if (_session.MainPaneTitle is { } mainTitle && MainDocument() is { } document)
+        {
+            var item = new MenuItem { Header = mainTitle.Replace("_", "__"), IsChecked = true, ToolTip = document.IsFloating ? "Floating: choose it to bring it forward" : null };
+            item.Icon = ToolbarIcons.Find(_session.Lab.IconKey) is { } geometry ? new AppIcon { Icon = geometry, Size = 16 } : null;
+            item.Click += (_, _) =>
+                          {
+                              document.IsSelected = true;
+                              document.IsActive   = true;
+                          };
+            menu.Items.Add(item);
+        }
+
         // the panes of the things the Lab works with and keeps come first, then (after a line) the views of what is going on
         int problems = _problems?.ProblemList.Count ?? 0;
         var listed = _inspectors.Values.Where(i => i.Id != LabProblemsInspector.InspectorId || problems > 0 || IsInspectorOpen(i.Id))
@@ -900,7 +923,7 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
 
         var named = new List<(string Title, List<ProvidedCommand?> Items)> { ("File", FileItems()) };
         if (OwnMenu("edit") is not null || Sorted(LabMenuPlace.Edit).Count > 0) named.Add(("Edit", EditItems()));
-        foreach (var own in LabMenus.SafeMenus(_session).Where(m => !IsMenu(m, "file") && !IsMenu(m, "edit")))
+        foreach (var own in LabMenus.SafeMenus(_session).Where(m => !IsMenu(m, "file") && !IsMenu(m, "edit") && !IsMenu(m, "view")))
             named.Add((LabTerminal.Strip(own.Header), own.Items.Select(c => c is null ? null : Wrap(c)).ToList()));
 
         // a ribbon shows the active aspects together on one Options tab (a group each), not a tab apiece
@@ -931,7 +954,7 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
         foreach (var group in named.Select(n => n.Items))
         {
             bool any = false;
-            foreach (var command in group)
+            foreach (var command in FoldVerbs(group))
             {
                 if (command is null)
                 {
@@ -1024,7 +1047,7 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
         }
 
         var view = new TabItem { Header = "View", Content = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 4, 2, 4) } };
-        var panes = new Button { Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 3, 3), MinWidth = 56, ToolTip = "Panes: show or hide the Lab's panes", Content = LabelledContent("Layers", "Panes Ã¢â€“Â¾") };
+        var panes = new Button { Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 3, 3), MinWidth = 56, ToolTip = "Panes: show or hide the Lab's panes", Content = LabelledContent("Layers", "Panes ▾") };
         panes.Click += (_, _) => DropDown(panes, FillViewMenu);
         ((StackPanel)view.Content).Children.Add(panes);
         _ribbon.Items.Add(view);
@@ -1071,35 +1094,34 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         if (LabUi.Icon(icon, 15) is { } glyph) row.Children.Add(glyph);
-        if (dropdown) row.Children.Add(new TextBlock { Text = "Ã¢â€“Â¾", Margin = new Thickness(3, 0, 0, 0), FontSize = 9, VerticalAlignment = VerticalAlignment.Center });
+        if (dropdown) row.Children.Add(new TextBlock { Text = "▾", Margin = new Thickness(3, 0, 0, 0), FontSize = 9, VerticalAlignment = VerticalAlignment.Center });
         return row;
     }
 
-    private static readonly (string Prefix, string Header, string Icon)[] VerbGroups =
+    private static readonly (string Verb, string Header, string Icon)[] VerbGroups =
     [
-        ("Copy as ", "Copy _As", "TbCopy"), ("Copy to ", "Copy _To", "TbCopy"), ("Save as ", "Save _As", "TbSaveAs")
+        ("Copy", "_Copy", "TbCopy"), ("Save", "_Save", "TbSave"), ("Export", "_Export", "TbExport")
     ];
 
     /// <summary>
-    ///     Folds the "Copy as ...", "Copy to ..." and "Save as ..." commands into one dropdown each (Copy As Ã¢â€“Â¾, Save As Ã¢â€“Â¾), put where
-    ///     the first of them was. A verb with a single command is left as it is.
+    ///     Folds the commands that start with Copy, Save or Export ("Copy JSON", "Save as C# File...", "Export to PNG") into one
+    ///     dropdown each (Copy &#x25BE;, Save &#x25BE;, Export &#x25BE;), put where the first of them was, so they take one
+    ///     button of the toolbar instead of one each. The dropdown lists them by their full names. A verb with a single command,
+    ///     and a command that is the verb alone (Save), are left as they are.
     /// </summary>
     private static List<ProvidedCommand?> FoldVerbs(IEnumerable<ProvidedCommand?> items)
     {
         var list = items.ToList();
-        foreach (var (prefix, header, icon) in VerbGroups)
+        foreach (var (verb, header, icon) in VerbGroups)
         {
-            bool Is(ProvidedCommand? c) => c is { Children: null } && LabTerminal.Strip(c.Header).StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+            bool Is(ProvidedCommand? c) => c is { Children: null } && LabTerminal.Strip(c.Header).StartsWith(verb + " ", StringComparison.OrdinalIgnoreCase);
 
             var members = list.Where(Is).Select(c => c!).ToList();
             if (members.Count < 2) continue;
 
-            var children = members.Select(c =>
-                                          {
-                                              int at = c.Header.IndexOf(' ', c.Header.IndexOf(' ') + 1);
-                                              return c with { Header = at > 0 ? c.Header[(at + 1)..] : c.Header };
-                                          }).ToList();
-            var drop = ProvidedCommand.Submenu("fold-" + prefix.Trim().Replace(' ', '-').ToLowerInvariant(), header, children, iconKey: icon, toolTip: $"{prefix.Trim()}...: choose a format", placement: CommandPlacement.Toolbar);
+            var drop = ProvidedCommand.Submenu("fold-" + verb.ToLowerInvariant(), header, members, iconKey: icon,
+                                               toolTip: $"{verb}: {string.Join(", ", members.Select(m => LabTerminal.Strip(m.Header)[(verb.Length + 1)..].TrimEnd('.', '…')))}",
+                                               placement: CommandPlacement.Toolbar);
             int first = list.FindIndex(c => Is(c));
             list.RemoveAll(c => Is(c));
             list.Insert(Math.Min(first, list.Count), drop);
@@ -1116,7 +1138,7 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
         if (!string.IsNullOrWhiteSpace(command.Gesture)) tip += $" ({command.Gesture})";
 
         var pad = labelled ? new Thickness(6, 4, 6, 4) : new Thickness(6, 3, 6, 3);
-        UIElement Face(bool dropdown) => labelled ? LabelledContent(LabMenus.IconFor(command), dropdown ? header + " Ã¢â€“Â¾" : header) : IconContent(LabMenus.IconFor(command), dropdown);
+        UIElement Face(bool dropdown) => labelled ? LabelledContent(LabMenus.IconFor(command), dropdown ? header + " ▾" : header) : IconContent(LabMenus.IconFor(command), dropdown);
 
         if (command.Children is { Count: > 0 } children)
         {
@@ -1292,7 +1314,7 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
         DockPanel.SetDock(_statusText, Dock.Right);
         DockPanel.SetDock(_outputText, Dock.Right);
 
-        var prompt = new TextBlock { Text = "Ã¢â‚¬Âº", FontSize = 16, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        var prompt = new TextBlock { Text = "›", FontSize = 16, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
         prompt.SetResourceReference(TextBlock.ForegroundProperty, "Theme.TextMuted");
         DockPanel.SetDock(prompt, Dock.Left);
 
@@ -1405,19 +1427,29 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
     private List<UIElement> ActionButtons(IEnumerable<ProvidedCommand> actions)
     {
         var buttons = new List<UIElement>();
-        foreach (var action in actions)
+        foreach (var action in FoldVerbs(actions).OfType<ProvidedCommand>())
         {
             // only the ones with an icon or a short header earn a button; the menu has them all
             string header = LabTerminal.Strip(action.Header);
             var button = new Button
                          {
-                             Command          = action.Command,
-                             CommandParameter = action.Parameter,
                              Padding          = new Thickness(7, 3, 8, 3),
                              Margin           = new Thickness(0, 0, 3, 3),
                              MinWidth         = 28,
                              ToolTip          = string.IsNullOrEmpty(action.ToolTip) ? header : $"{header}: {action.ToolTip}"
                          };
+
+            // Copy, Save and Export folded into one dropdown each (FoldVerbs)
+            if (action.Children is { Count: > 0 } children)
+            {
+                header         += " ▾";
+                button.Click += (_, _) => DropDown(button, menu => FillMenu(menu, [.. children]));
+            }
+            else
+            {
+                button.Command          = action.Command;
+                button.CommandParameter = action.Parameter;
+            }
 
             // every button has an icon and its text, never one without the other
             var content = new StackPanel { Orientation = Orientation.Horizontal };
@@ -1587,7 +1619,8 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
 
         _lanes = Width >= WidthForLanes() - 1;
 
-        var main = new LayoutDocument { Title = _session.Lab.Name, ContentId = MainId, Content = _main, CanClose = false, CanFloat = false };
+        var main = new LayoutDocument { ContentId = MainId, Content = _main, CanClose = false };
+        ShapeMain(main);
         var docs = new LayoutDocumentPane();
         docs.Children.Add(main);
 
@@ -1636,6 +1669,16 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
 
         _dock.Layout = new LayoutRoot { RootPanel = panel };
     }
+
+    /// <summary>The main view's title, and whether it can float: a Lab whose main view is a pane (<see cref="ILabSession.MainPaneTitle" />) floats it like the others.</summary>
+    private void ShapeMain(LayoutDocument main)
+    {
+        main.Title    = _session.MainPaneTitle ?? _session.Lab.Name;
+        main.CanFloat = _session.MainPaneTitle is not null;
+        main.CanClose = false;
+    }
+
+    private LayoutDocument? MainDocument() => _dock.Layout?.Descendents().OfType<LayoutDocument>().FirstOrDefault(d => d.ContentId == MainId);
 
     private LayoutAnchorable MakePane(LabInspector inspector)
     {
@@ -1796,8 +1839,9 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
                                                                   e.Content        = inspector.View;
                                                                   placed[inspector.Id] = anchorable;
                                                                   break;
-                                                              case LayoutDocument { ContentId: MainId }:
+                                                              case LayoutDocument { ContentId: MainId } document:
                                                                   e.Content = _main;
+                                                                  ShapeMain(document);
                                                                   break;
                                                               default:
                                                                   e.Cancel = true; // an inspector this version does not have

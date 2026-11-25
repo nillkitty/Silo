@@ -222,8 +222,9 @@ public static class ToolbarCatalog
         Add("help.about", "Help", "_About Silo...", "About Silo", "TbHelp", () => App.About, null, MenuGroups.AboutCmds);
 
         // ---- Silo (act on the active Silo) -------------------------------------------------------
-        Add("silo.newconnection", "Silo", "_New Connection...", "New Connection (Ctrl+Shift+N)", "Plug",  () => Active?.Commands.NewConnection, null, MenuGroups.ConnectionMgmt, "Ctrl+Shift+N");
-        Add("silo.newcredential", "Silo", "New _Credential...", "New Credential",                "Key",   () => Active?.Commands.NewCredential, null, MenuGroups.ConnectionMgmt);
+        // toolbar buttons only: the Silo menu has them under New (Commanding/StockNewItems.cs)
+        Add("silo.newconnection", "Silo", "_New Connection...", "New Connection (Ctrl+Shift+N)", "Plug",  () => Active?.Commands.NewConnection, null, null, "Ctrl+Shift+N");
+        Add("silo.newcredential", "Silo", "New _Credential...", "New Credential",                "Key",   () => Active?.Commands.NewCredential);
         Add("silo.archive",       "Silo", "Convert to _Archive Format", "Convert the Silo to its archive format", "Layers", () => Active?.Commands.ConvertToArchive, null, MenuGroups.FormatList);
         Add("silo.table.rich",      "Silo", "New Table: _Rich Text",    "A table whose every column is rich text",         "TbTable", () => Active?.Commands.NewTable, "rich");
         Add("silo.table.plain",     "Silo", "New Table: _Plain Text",   "A table whose every column is literal text",      "TbTable", () => Active?.Commands.NewTable, "plain");

@@ -1,4 +1,4 @@
-﻿using Silo.DbModel.Meta;
+using Silo.DbModel.Meta;
 
 namespace Silo.Labs.Schemas;
 
@@ -60,6 +60,12 @@ public sealed class SchemaLayoutOptions
 
     /// <summary>The most lines a box lists before it says "... and n more".</summary>
     public int MaxLines { get; init; } = 10;
+
+    /// <summary>The selected construct: in a protocol too large to draw whole, the diagram draws its type's family.</summary>
+    public string? Focus { get; init; }
+
+    /// <summary>How many combinators a protocol may have and still be drawn whole.</summary>
+    public int MaxCombinators { get; init; } = 120;
 }
 
 /// <summary>
@@ -77,10 +83,12 @@ public static class SchemaLayout
 
         // the boxes, with their sizes, before they have a place
         var boxes = new Dictionary<string, (ConstructKind Kind, string Title, string Subtitle, List<string> Lines)>();
+        var drawn = Combinators(draft, options);
         foreach (var c in draft.Items)
         {
             if (c.Kind == ConstructKind.Relation || !Shown(c.Kind)) continue;
-            boxes[c.Ref] = (c.Kind, c.Name, Subtitle(c), Lines(draft, c, options));
+            if (c.IsCombinator() && !drawn.Contains(c)) continue;
+            boxes[c.Ref] = (c.Kind, c.Name, Subtitle(c, draft), Lines(draft, c, options));
         }
 
         var placed = new List<LayoutNode>();
@@ -122,15 +130,21 @@ public static class SchemaLayout
             }
         }
 
-        // the rest flow left to right and wrap
-        foreach (var band in new[]
-                             {
-                                 new[] { ConstructKind.Attribute },
-                                 new[] { ConstructKind.Enum, ConstructKind.Syntax },
-                                 new[] { ConstructKind.Unit, ConstructKind.UnitRelation }
-                             })
+        // then the rest, in bands that flow left to right and wrap: a protocol's constructors a row per type
+        var bands = new List<(ConstructKind[] Kinds, string? Type)>
+                    {
+                        ([ConstructKind.Attribute], null),
+                        ([ConstructKind.Enum, ConstructKind.Syntax], null),
+                        ([ConstructKind.Unit, ConstructKind.UnitRelation], null),
+                        ([ConstructKind.Protocol], null)
+                    };
+        bands.AddRange(draft.Of(ConstructKind.Constructor).Select(c => c.Get("result")).Distinct().OrderBy(t => t, StringComparer.Ordinal)
+                            .Select(t => (new[] { ConstructKind.Constructor }, (string?)t)));
+        bands.Add(([ConstructKind.Function], null));
+
+        foreach (var (band, type) in bands)
         {
-            var members = band.SelectMany(k => draft.Of(k)).Where(c => boxes.ContainsKey(c.Ref)).ToList();
+            var members = band.SelectMany(k => draft.Of(k)).Where(c => boxes.ContainsKey(c.Ref) && (type is null || c.Get("result") == type)).ToList();
             if (members.Count == 0) continue;
 
             double x = options.Margin, rowHeight = 0;
@@ -182,10 +196,38 @@ public static class SchemaLayout
         return depth;
     }
 
-    private static string Subtitle(SchemaConstruct c)
+
+    /// <summary>
+    ///     The combinators drawn: all of them while there are few enough; in a larger protocol the family of the selected one (its type's
+    ///     constructors, and the functions that return that type), or the first ones when nothing of the protocol is selected.
+    /// </summary>
+    private static HashSet<SchemaConstruct> Combinators(SchemaDraft draft, SchemaLayoutOptions options)
+    {
+        var all = draft.Items.Where(i => i.IsCombinator()).ToList();
+        if (all.Count <= options.MaxCombinators) return all.ToHashSet();
+
+        if (draft.FindRef(options.Focus) is { } focus && focus.IsCombinator())
+        {
+            var types = ProtocolHash.TypeNames(focus.Get("result")).ToHashSet(StringComparer.Ordinal);
+            return all.Where(c => ReferenceEquals(c, focus) || ProtocolHash.TypeNames(c.Get("result")).Any(types.Contains)).Take(options.MaxCombinators).ToHashSet();
+        }
+
+        return all.Take(options.MaxCombinators / 2).ToHashSet();
+    }
+
+    private static string Subtitle(SchemaConstruct c, SchemaDraft draft)
     {
         switch (c.Kind)
         {
+            case ConstructKind.Constructor:
+            case ConstructKind.Function:
+            {
+                var rules = ProtocolRules.Of(draft);
+                string id = ProtocolHash.IdOf(c, rules) is { } i ? "#" + i.ToString("x8") + "  " : string.Empty;
+                return id + (c.Kind == ConstructKind.Function ? "returns " : "→ ") + c.Get("result", "?");
+            }
+            case ConstructKind.Protocol:
+                return c.Get("style", ProtocolRules.TlStyle) + (c.Has("layer") ? ", layer " + c.Get("layer") : string.Empty);
             case ConstructKind.Class:
                 return c.Flag("auxiliary") ? "auxiliary class" : c.Get("displayName");
             case ConstructKind.Enum:
@@ -242,6 +284,13 @@ public static class SchemaLayout
             case ConstructKind.UnitRelation:
                 if (c.Has("unit")) lines.Add("unit " + c.Get("unit"));
                 if (c.Has("next")) lines.Add("then " + c.Get("next"));
+                break;
+            case ConstructKind.Constructor:
+            case ConstructKind.Function:
+                foreach (var p in c.Values) lines.Add(p.Name == "_" ? p.Value ?? string.Empty : $"{p.Name} : {Clip(p.Value ?? "?", 30)}");
+                break;
+            case ConstructKind.Protocol:
+                lines.Add("hash " + Clip(c.Get("hashInput", ProtocolRules.Tl.HashInput), 34));
                 break;
         }
 

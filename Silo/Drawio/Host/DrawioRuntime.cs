@@ -84,7 +84,7 @@ public static class DrawioRuntime
                                         </style>
                                         </head>
                                         <body>
-                                        <iframe id="editor"></iframe>
+                                        <iframe id="editor" allow="clipboard-read; clipboard-write"></iframe>
                                         <script>
                                         (function () {
                                           var frame = document.getElementById('editor');

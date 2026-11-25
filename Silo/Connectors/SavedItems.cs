@@ -80,7 +80,8 @@ public sealed class SavedItem : INodeDetails, IRealmed
 public static class SavedItems
 {
     /// <summary>Keys the app keeps for its own use (window and tool state): shown only to a developer.</summary>
-    private static readonly string[] InternalPrefixes = ["unicodeexplorer:"];
+    // notebooks, playgrounds, scripts and text snippets have folders of their own (see Notebooks/SiloDocuments.cs)
+    private static readonly string[] InternalPrefixes = ["unicodeexplorer:", .. global::Silo.Notebooks.SiloDocumentKind.All.Select(k => k.Prefix)];
 
     /// <summary>The shapes shown under Saved Objects, in the order they are listed.</summary>
     public static readonly DataShape[] ObjectShapes =
