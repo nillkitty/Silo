@@ -352,11 +352,11 @@ public sealed partial class UnicodeExplorerView
                          ]);
         yield return Sub("Glyph Size",
                          [
-                             UiKit.Item("Results: Larger", () => SetGlyphSize(_view.CellSize + 6), tip: "Larger cells in the results grid (Ctrl and the mouse wheel over it does the same)"),
+                             UiKit.Item("Results: Larger", () => SetGlyphSize(_view.CellSize + 6), tip: "Larger cells in the results grid (Ctrl+Plus, or Ctrl and the mouse wheel over it, does the same)"),
                              UiKit.Item("Results: Smaller", () => SetGlyphSize(_view.CellSize - 6)),
                              UiKit.Item("Results: Usual Size", () => SetGlyphSize(null)),
                              UiKit.Rule(),
-                             UiKit.Item("Collection: Larger", () => SetTraySize(TrayCell + 6), tip: "Larger cells in the collection (Ctrl and the mouse wheel over it does the same)"),
+                             UiKit.Item("Collection: Larger", () => SetTraySize(TrayCell + 6), tip: "Larger cells in the collection (Ctrl+Plus, or Ctrl and the mouse wheel over it, does the same)"),
                              UiKit.Item("Collection: Smaller", () => SetTraySize(TrayCell - 6)),
                              UiKit.Item("Collection: Usual Size", () => SetTraySize(null))
                          ]);
@@ -389,6 +389,12 @@ public sealed partial class UnicodeExplorerView
         if (e.Key == Key.G && Keyboard.Modifiers == ModifierKeys.Control)
         {
             GoToCodePoint();
+            e.Handled = true;
+        }
+        else if (ZoomStep(e.Key, Keyboard.Modifiers) is { } step && e.OriginalSource is not TextBox)
+        {
+            // Ctrl and + or -: the results grid zooms (Ctrl+0: the usual size)
+            SetGlyphSize(step == 0 ? null : _view.CellSize + step * Math.Max(4, Math.Round(_view.CellSize * 0.12)));
             e.Handled = true;
         }
     }

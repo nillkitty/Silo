@@ -2,6 +2,7 @@ using System.Globalization;
 using Newtonsoft.Json;
 using Silo.Commanding;
 using Silo.Contracts.Core;
+using Silo.Design;
 using Silo.Model;
 using Silo.TextEditing;
 using Silo.ViewModel;
@@ -38,8 +39,14 @@ public sealed class SiloDocumentsFolder(OpenSilo silo, SiloDocumentKind kind, Ur
 }
 
 /// <summary>A notebook, playground, script or text snippet of a Silo in the Explorer: double-click opens it; rename, duplicate and delete from its menu.</summary>
-public sealed class SiloDocumentItem(OpenSilo silo, SiloDocumentEntry entry, Uri uri) : INodeDetails, INodeActivation, ICommandProvider
+public sealed class SiloDocumentItem(OpenSilo silo, SiloDocumentEntry entry, Uri uri) : INodeDetails, INodeActivation, ICommandProvider, IRealmed
 {
+    /// <summary>What kind of document it is (and so the prefix of the key it is stored under).</summary>
+    public SiloDocumentKind DocumentKind => entry.Kind;
+
+    /// <summary>Kept in the Silo's own database, in its <c>Stored</c> table.</summary>
+    public Realm Realm => Realm.Global;
+
     private bool Notebook => entry.Kind == SiloDocumentKind.Notebooks;
 
     public IconRef? Icon     => IconRef.FromKey(entry.Kind.IconKey);

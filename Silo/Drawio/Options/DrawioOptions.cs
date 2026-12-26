@@ -481,6 +481,25 @@ public sealed class DrawioOptions
                   "Ctrl+digit paints the selection with a style slot, Ctrl+Shift+digit stores one, Alt+Shift+digit makes one the default, Ctrl+Alt+digit clears one; the swatch tabs take Alt+F/Y/L/T/H and Alt+1..8 the quick fills. draw.io's own bindings on those keys (Ctrl+0 custom zoom, Ctrl+Shift+6 adaptive colors) are removed.")]
     public bool PluginStyleSlotKeys { get; set; } = true;
 
+    [DrawioOption(CatPlugin, "Color nudge keys",
+                  "Keys that step the selection's fill and/or line color along one channel. Each entry is target.channel+=Keys or target.channel-=Keys: target is fill, line or both; channel is r, g, b or a (a = fillOpacity / strokeOpacity read as 0..255); Keys is Ctrl/Alt/Shift/Meta plus a letter, digit or key name (ArrowUp, BracketLeft, ...). Separate entries with ';'. Remove all to turn the keys off.")]
+    public List<string> ColorNudgeKeys { get; set; } = [..DefaultColorNudgeKeys];
+
+    [DrawioOption(CatPlugin, "Color nudge step", "How far one color nudge key moves the channel, 1..255 (16 = 0x10).", Min = 1, Max = 255)]
+    public int ColorNudgeStep { get; set; } = 0x10;
+
+    /// <summary>
+    ///     The built-in color nudge bindings: Ctrl+Alt+R/G/B/A raise the fill's channel, with Shift lower it; Alt+R/G/B/A
+    ///     raise the line's, with Shift lower it. "both" is left for the person to bind.
+    /// </summary>
+    public static readonly IReadOnlyList<string> DefaultColorNudgeKeys =
+    [
+        "fill.r+=Ctrl+Alt+R", "fill.g+=Ctrl+Alt+G", "fill.b+=Ctrl+Alt+B", "fill.a+=Ctrl+Alt+A",
+        "fill.r-=Ctrl+Alt+Shift+R", "fill.g-=Ctrl+Alt+Shift+G", "fill.b-=Ctrl+Alt+Shift+B", "fill.a-=Ctrl+Alt+Shift+A",
+        "line.r+=Alt+R", "line.g+=Alt+G", "line.b+=Alt+B", "line.a+=Alt+A",
+        "line.r-=Alt+Shift+R", "line.g-=Alt+Shift+G", "line.b-=Alt+Shift+B", "line.a-=Alt+Shift+A"
+    ];
+
     [DrawioOption(CatPlugin, "Plugin debug log", "Writes the plugin's activity to the editor's console and Silo's log.", MinLevel = DesignLevel.Developer)]
     public bool PluginDebug { get; set; }
 
@@ -679,7 +698,9 @@ public sealed class DrawioOptions
                    ["palettes"]        = PluginPalettes,
                    ["styleEditor"]     = PluginStyleEditor,
                    ["stylePanels"]     = PluginStylePanels,
-                   ["styleSlotKeys"]   = PluginStyleSlotKeys
+                   ["styleSlotKeys"]   = PluginStyleSlotKeys,
+                   ["colorNudgeKeys"]  = ToArray(ColorNudgeKeys),
+                   ["colorNudgeStep"]  = ColorNudgeStep
                };
     }
 

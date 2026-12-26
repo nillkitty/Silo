@@ -25,8 +25,11 @@ internal sealed class MainTerminal
 
     private static readonly string[] BuiltIns =
     [
-        "help", "commands", "node", "menu", "tools", "tool", "panes", "show", "hide", "layout", "nav", "open", "silos", "active", "log", "clear", "macro"
+        "help", "commands", "node", "menu", "tools", "tool", "panes", "show", "hide", "layout", "nav", "open", "silos", "active", "log", "clear", "macro",
+        "item", "items", "actions", "action", "reload", "saveall"
     ];
+
+    private static readonly string[] ItemVerbs = ["kinds", "list", "get", "new", "set", "rename", "rm", "open"];
 
     private readonly List<string> _recorded = [];
     private readonly MainWindow   _window;
@@ -46,9 +49,14 @@ internal sealed class MainTerminal
     /// <summary>Raised when recording starts, stops or gains a step.</summary>
     public event EventHandler? RecordingChanged;
 
-    /// <summary>The command words that start with <paramref name="prefix" />, for Tab.</summary>
+    /// <summary>
+    ///     What Tab offers for the line typed so far: the command words that start with it, or -- after a command word -- the
+    ///     whole line with its next word completed (an item verb, a kind, an item's name, an action, a tool, a pane, a Silo...).
+    /// </summary>
     public IReadOnlyList<string> Completions(string prefix)
     {
+        if (prefix.IndexOfAny([' ', '\t']) >= 0) return ArgumentCompletions(prefix);
+
         return BuiltIns.Concat(ToolbarCatalog.All().Where(d => d.Kind == ToolbarItemKind.Command).Select(d => d.Id))
                        .Concat(NodeCommands().Select(c => c.Id))
                        .Concat(Tools().Select(t => t.Name))
@@ -111,6 +119,19 @@ internal sealed class MainTerminal
                 return null;
             case "macro":
                 return await MacroAsync(rest, args);
+            case "item" or "items":
+                return ItemCommand(args);
+            case "actions":
+                return ActionList(rest);
+            case "action":
+                return await RunActionAsync(args);
+            case "reload":
+                bool discard  = args.Any(a => a.TrimStart('-').Equals("discard", StringComparison.OrdinalIgnoreCase));
+                var  reloaded = global::Silo.Scripting.SiloApi.Instance.Reload(null, discard);
+                return $"Reloaded {reloaded.Name}.";
+            case "saveall":
+                global::Silo.Scripting.SiloApi.Instance.SaveAll();
+                return null;
         }
 
         // a command of the menus or the toolbar, then one of the selected node, then a tool
@@ -134,9 +155,13 @@ internal sealed class MainTerminal
         text.AppendLine("  panes | show <pane> | hide <pane> | layout reset");
         text.AppendLine("  nav [<path>]                list the navigation, or go to a node: nav \"Settings/Silo Settings/Snapshots\"");
         text.AppendLine("  open <file or URL>          open a Silo (a bare path or address works too)");
-        text.AppendLine("  silos | active <name or number>");
+        text.AppendLine("  silos | active <name or number> | reload [--discard] | saveall   (save, save as, close: file.save, file.saveas, file.close)");
+        text.AppendLine("  item kinds | list [kind] | get <kind> <name> | new <kind> <name> [content] | set <kind> <name> <content>");
+        text.AppendLine("       | rename <kind> <name> <new name> | rm <kind> <name> | open <kind> <name>     (enum values: \"Red; Green = 5\")");
+        text.AppendLine("  actions [filter] | action <name> [Arg=value ...]   the named actions, as silo action runs them from outside");
         text.AppendLine("  macro list | record <name> | stop | run <name> | show <name> | save <name> <line>; <line> | delete <name>");
         text.AppendLine("  log | clear");
+        text.AppendLine("Scripts, notebooks and playgrounds have all of this as app (app.Help()).");
         text.Append("Up and Down recall, Tab completes, Ctrl+` comes here, lines starting with # are comments.");
         return text.ToString();
     }
@@ -388,6 +413,125 @@ internal sealed class MainTerminal
 
         app.ActiveSilo = silo;
         return $"{silo.Name ?? "(untitled)"} is the active Silo.";
+    }
+
+    // ---- items and actions (the scripting API, see Scripting/SiloApi.cs) ------------------------
+
+    private static string? ItemCommand(IReadOnlyList<string> args)
+    {
+        var    items = global::Silo.Scripting.SiloApi.Instance.Items;
+        string verb  = args.Count > 0 ? args[0].ToLowerInvariant() : "list";
+        string Arg(int i, string what) => args.Count > i ? Unquote(args[i]) : throw new InvalidOperationException($"item {verb} needs the {what}. See help.");
+        string Rest(int from) => string.Join(' ', args.Skip(from).Select(Unquote));
+
+        switch (verb)
+        {
+            case "kinds":
+                return string.Join(", ", global::Silo.Scripting.SiloItems.Kinds);
+            case "list" or "ls":
+                var list = items.List(args.Count > 1 ? args[1] : null);
+                return list.Count == 0 ? "Nothing." : string.Join(Environment.NewLine, list.Select(i => i.ToString()));
+            case "get" or "read" or "cat":
+                return items.Read(Arg(1, "kind"), Arg(2, "name")) ?? string.Empty;
+            case "new" or "create" or "add":
+                var made = items.Create(Arg(1, "kind"), Arg(2, "name"), args.Count > 3 ? Rest(3) : null);
+                return $"Made {made.Kind} {made.Name}.";
+            case "set" or "update":
+                var changed = items.Update(Arg(1, "kind"), Arg(2, "name"), Rest(3));
+                return $"Changed {changed.Kind} {changed.Name}.";
+            case "rename" or "mv":
+                return $"Renamed to {items.Rename(Arg(1, "kind"), Arg(2, "name"), Rest(3) is { Length: > 0 } n ? n : Arg(3, "new name")).Name}.";
+            case "rm" or "delete" or "del":
+                return items.Delete(Arg(1, "kind"), Arg(2, "name")) ? "Deleted." : throw new InvalidOperationException($"There is no {Arg(1, "kind")} called '{Arg(2, "name")}'.");
+            case "open":
+                items.Open(Arg(1, "kind"), Arg(2, "name"));
+                return null;
+            default:
+                throw new InvalidOperationException("item kinds | list [kind] | get | new | set | rename | rm | open <kind> <name> ...");
+        }
+    }
+
+    private static string ActionList(string filter)
+    {
+        var lines = global::Silo.Scripting.SiloApi.Instance.Actions.List()
+                                                                  .Where(a => filter.Length == 0 || a.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                                                                  .Select(a => a.ToString())
+                                                                  .ToList();
+        return lines.Count == 0 ? $"No action matches '{filter}'." : string.Join(Environment.NewLine, lines);
+    }
+
+    private static async Task<string?> RunActionAsync(IReadOnlyList<string> args)
+    {
+        if (args.Count == 0) throw new InvalidOperationException("action <name> [Arg=value ...]  (see actions)");
+
+        var named = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (string arg in args.Skip(1))
+        {
+            int eq = arg.IndexOf('=');
+            if (eq <= 0) throw new InvalidOperationException($"'{arg}' is not Arg=value.");
+            named[arg[..eq]] = Unquote(arg[(eq + 1)..]);
+        }
+
+        object? result = await global::Silo.Scripting.SiloApi.Instance.Actions.InvokeAsync(args[0], named);
+        return result switch
+               {
+                   null                                  => null,
+                   string text                           => text,
+                   System.Collections.IEnumerable many   => string.Join(Environment.NewLine, many.Cast<object?>().Select(o => o?.ToString())),
+                   _                                     => result.ToString()
+               };
+    }
+
+    /// <summary>The line with its last word completed, by what the command word before it takes.</summary>
+    private IReadOnlyList<string> ArgumentCompletions(string line)
+    {
+        var    words   = LabTerminal.Tokenize(line).ToList();
+        bool   fresh   = char.IsWhiteSpace(line[^1]);           // a space typed: the next word starts empty
+        string partial = fresh ? string.Empty : words[^1];
+        int    index   = fresh ? words.Count : words.Count - 1; // which word is being completed
+        int    cut     = fresh || partial.Length == 0 ? line.Length : line.LastIndexOf(partial, StringComparison.Ordinal);
+        string head    = (cut < 0 ? line : line[..cut]).TrimEnd('"'); // a quote already typed is put back with the completion
+        string verb    = words[0].ToLowerInvariant();
+
+        IEnumerable<string> options;
+        try
+        {
+            options = (verb, index) switch
+                      {
+                          ("item" or "items", 1)           => ItemVerbs,
+                          ("item" or "items", 2)           => global::Silo.Scripting.SiloItems.Kinds,
+                          ("item" or "items", 3) when words[1] is not ("kinds" or "list")
+                                                           => global::Silo.Scripting.SiloApi.Instance.Items.Names(words[2]),
+                          ("action", 1)                    => global::Silo.Scripting.SiloApi.Instance.Actions.List().Select(a => a.Name),
+                          ("action", _)                    => ActionParameters(words[1]),
+                          ("tool", 1)                      => Tools().Select(t => t.Name),
+                          ("show" or "hide", 1)            => Panes.Concat(Tools().Select(t => t.Name)),
+                          ("active", 1)                    => OpenSilo.OpenSilos.Select(s => s.Name ?? string.Empty),
+                          ("node", 1)                      => NodeCommands().Select(c => c.Id),
+                          ("menu", _)                      => MenuEntries().Select(e => e.Path),
+                          ("macro", 1)                     => ["list", "record", "stop", "run", "show", "save", "delete"],
+                          ("macro", 2)                     => LabProfile.MacroNames(MacroScope),
+                          ("layout", 1)                    => ["reset"],
+                          ("reload", 1)                    => ["--discard"],
+                          _                                => []
+                      };
+        }
+        catch (Exception)
+        {
+            return []; // nothing open to ask, say
+        }
+
+        string bare = Unquote(partial).TrimStart('"');
+        return options.Where(o => o.Length > 0 && o.StartsWith(bare, StringComparison.OrdinalIgnoreCase))
+                      .Distinct(StringComparer.OrdinalIgnoreCase)
+                      .OrderBy(o => o, StringComparer.OrdinalIgnoreCase)
+                      .Select(o => head + (o.Contains(' ') ? "\"" + o + "\"" : o))
+                      .ToList();
+    }
+
+    private static IEnumerable<string> ActionParameters(string action)
+    {
+        return App.Instance?.Actions.TryGet(action, out var found) == true ? found.Parameters.Select(p => p.Name + "=") : [];
     }
 
     // ---- macros (kept in the profile, as the Labs' are) -------------------------------------

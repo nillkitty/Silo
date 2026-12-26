@@ -4,10 +4,9 @@ using Silo.Providers.Data;
 namespace Silo.Providers.Definitions;
 
 /// <summary>
-///     The syntaxes every new Silo starts with (and that Restore Defaults brings back): one row each, built on the parsers
-///     in
-///     <see cref="SyntaxParsers" />. They are ordinary rows marked <see cref="SyntaxFlags.Seeded" />; a Silo can change or
-///     delete them.
+///     The predefined syntaxes, built on the parsers in <see cref="SyntaxParsers" />. A Silo is not given them up front: one
+///     is copied in (as a row marked <see cref="SyntaxFlags.Seeded" />, which the Silo can then change or delete) only when
+///     the person agrees as it is first used (<see cref="SyntaxOffer" />), or by Restore Defaults.
 /// </summary>
 public static class SyntaxSeeds
 {

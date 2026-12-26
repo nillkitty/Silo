@@ -170,10 +170,11 @@ public sealed partial class UnicodeExplorerView
         if (_tray.Count > 0)
         {
             var (button, _) = PromptDialog.Show("Import glyphs",
-                                                $"{from} has {items.Count:N0} character{(items.Count == 1 ? "" : "s")}. Add them to the collection, or replace it?",
-                                                ["Add", "Replace", "Cancel"]);
-            if (button is < 0 or 2) return;
+                                                $"{from} has {items.Count:N0} character{(items.Count == 1 ? "" : "s")}. Add them to this page, replace it, or put them on a page of their own?",
+                                                ["Add", "Replace", "New Page", "Cancel"]);
+            if (button is < 0 or 3) return;
             replace = button == 1;
+            if (button == 2) NewTrayPage(null);
         }
 
         if (items.Count > TrayLimit - (replace ? 0 : _tray.Count))

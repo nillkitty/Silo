@@ -24,6 +24,7 @@ public partial class MainWindow
         PlaceTool(TasksTool.Current,                      mode.RoleOf(CommonPanel.Tasks));
         PlaceTool(ProblemsTool.Current,                   mode.RoleOf(CommonPanel.Problems));
         PlaceTool(PaneTool<ServersTool>(),                mode.RoleOf(CommonPanel.Servers));
+        PlaceTool(Ui.TerminalTool.Current,                mode.RoleOf(CommonPanel.Terminal));
 
         if (!mode.RoleOf(CommonPanel.Current).IsShown()) Documents.ClosePreview();
 

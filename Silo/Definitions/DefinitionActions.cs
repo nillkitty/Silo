@@ -77,7 +77,21 @@ public static class DefinitionActions
         if (EnumWindow.Prompt(store, null) is not null) DefinitionEvents.RaiseChanged();
     }
 
+    /// <summary>Opens the enum's editor in a tab (Definitions/EnumEditorView.cs).</summary>
     public static void EditEnum(OpenSilo? silo, int id)
+    {
+        if (EnumsOf(silo, needWritable: false) is null) return;
+        if (silo!.Data is IEnumStore store && store.GetEnum(id) is null)
+        {
+            App.Status("That enum no longer exists");
+            return;
+        }
+
+        EnumEditorView.Open(silo, id);
+    }
+
+    /// <summary>Edits the enum in the modal dialog New Enum uses.</summary>
+    public static void EditEnumInDialog(OpenSilo? silo, int id)
     {
         if (EnumsOf(silo) is not { } store) return;
         if (store.GetEnum(id) is null)
@@ -114,63 +128,30 @@ public static class DefinitionActions
         DefinitionEvents.RaiseChanged();
     }
 
-    /// <summary>Asks for the label and the value of a new value of the enum (the next value is suggested) and adds it.</summary>
+    /// <summary>Opens the enum's editor with a new value row (the next value suggested) to fill in.</summary>
     public static void AddValue(OpenSilo? silo, int enumId)
     {
         if (EnumsOf(silo) is not { } store) return;
-        if (store.GetEnum(enumId) is not { } e)
+        if (store.GetEnum(enumId) is null)
         {
             App.Status("That enum no longer exists");
             return;
         }
 
-        string? label = PromptDialog.Ask("Add value", $"Label of the new value of \"{e.Name}\":", "Next");
-        if (label is null) return;
-
-        string? value = PromptDialog.Ask("Add value", $"Value of \"{label}\" ({ValueHint(e.Type)}):", "Add", EnumRules.SuggestNextValue(e));
-        if (value is null) return;
-
-        SaveValue(store, enumId, new EnumValueRecord(0, label, value));
+        EnumEditorView.Open(silo!, enumId, addValue: true);
     }
 
-    /// <summary>Asks for a new label and value for one value of the enum and saves them.</summary>
+    /// <summary>Opens the enum's editor with this value's row selected.</summary>
     public static void EditValue(OpenSilo? silo, int enumId, int valueId)
     {
-        if (EnumsOf(silo) is not { } store) return;
-        if (store.GetEnum(enumId) is not { } e || e.Values.FirstOrDefault(v => v.Id == valueId) is not { } current)
+        if (EnumsOf(silo, needWritable: false) is not { } store) return;
+        if (store.GetEnum(enumId) is not { } e || e.Values.All(v => v.Id != valueId))
         {
             App.Status("That value no longer exists");
             return;
         }
 
-        string? label = PromptDialog.Ask("Edit value", $"Label of this value of \"{e.Name}\":", "Next", current.Name);
-        if (label is null) return;
-
-        string? value = PromptDialog.Ask("Edit value", $"Value of \"{label}\" ({ValueHint(e.Type)}):", "Save",
-                                         current.Value ?? string.Empty);
-        if (value is null) return;
-
-        SaveValue(store, enumId, current with { Name = label, Value = value });
-    }
-
-    private static void SaveValue(IEnumStore store, int enumId, EnumValueRecord value)
-    {
-        try
-        {
-            store.SaveEnumValue(enumId, value);
-        }
-        catch (DefinitionException ex)
-        {
-            Problem(EnumTitle, ex.Message);
-            return;
-        }
-        catch (Exception ex)
-        {
-            App.Status("Could not save the value: " + ex.Message);
-            return;
-        }
-
-        DefinitionEvents.RaiseChanged();
+        EnumEditorView.Open(silo!, enumId, valueId);
     }
 
     public static void DeleteValue(OpenSilo? silo, int enumId, int valueId)

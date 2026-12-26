@@ -178,6 +178,12 @@ public sealed class McpServerSettings
 
     public int Port { get; set; } = DefaultPort;
 
+    /// <summary>
+    ///     Whether an assistant may change things (make and edit items and connections, save, close, run commands and jobs, exit) or only
+    ///     read. Off, the server lists only the tools that read.
+    /// </summary>
+    public bool AllowChanges { get; set; } = true;
+
     /// <summary>Sent as a bearer token with every request: a web page in the browser can reach 127.0.0.1 too, a program that cannot read this file cannot use the server.</summary>
     public string Token { get; set; } = string.Empty;
 

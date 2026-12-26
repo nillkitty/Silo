@@ -174,6 +174,7 @@ public sealed class ScriptStep(IInProcScriptHost host, string script, string lan
     {
         var scriptContext = host.CreateContext();
         scriptContext.AddVariable("input", context.Current!);
+        scriptContext.AddVariable("app", global::Silo.Scripting.SiloApi.Instance);
         var result = await scriptContext.RunAsync(script);
         if (result.IsFailed)
             throw new InvalidOperationException(result.IsTimeout

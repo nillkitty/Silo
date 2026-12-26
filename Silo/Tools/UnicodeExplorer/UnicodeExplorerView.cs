@@ -1,4 +1,4 @@
-using System.Windows.Controls;
+﻿using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -16,7 +16,7 @@ namespace Silo.Tools.UnicodeExplorer;
 /// <remarks>
 ///     Built in code, like the rest of the app's UI. The class is split by area: this file is the frame and the always-on-top handling,
 ///     <c>.Search</c> the search, filters and selection (the list itself is the virtualizing <c>ResultsView</c>), <c>.Inspector</c> the character details,
-///     <c>.Tray</c> the collection and files, <c>.Silo</c> the constants and hotkeys, <c>.Colors</c> the color marks and view choices, <c>.Generate</c> the
+///     <c>.Tray</c> the collection and files, <c>.Silo</c> the constants and hotkeys, <c>.Colors</c> the color marks and view choices, <c>.Craft</c> the Crafting pane, <c>.Generate</c> the
 ///     text styles, <c>.Menus</c> the menus the Lab window shows.
 /// </remarks>
 public sealed partial class UnicodeExplorerView : UserControl
@@ -74,6 +74,7 @@ public sealed partial class UnicodeExplorerView : UserControl
         DetailsView    = Padded(BuildInspector());
         CollectionView = Padded(BuildTray());
         GenerateView   = Padded(BuildGenerate());
+        CraftView      = Padded(BuildCraft());
         return root;
 
         static UIElement Padded(UIElement content) => new Border { Padding = new Thickness(6), Child = content };

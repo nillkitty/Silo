@@ -10,7 +10,8 @@ namespace Silo.Ui;
 ///     The main window's terminal as the Lab windows have it: a <c>›</c> prompt and one input line in the status bar, the
 ///     log of what was typed and answered in a popup above it. Up and Down recall, Tab completes the first word (again
 ///     cycles), Escape clears and leaves. A one-line answer goes to the status line (<see cref="AppStatus" />), a longer one
-///     opens the log as well.
+///     opens the log as well. The terminal pane (<see cref="TerminalTool" />) is the same terminal docked: the log fills the pane above
+///     the input line. Every terminal line shares one history and one log, so what was typed in one shows in the other.
 /// </summary>
 public sealed class TerminalLine : UserControl
 {
@@ -18,8 +19,14 @@ public sealed class TerminalLine : UserControl
 
     private static readonly FontFamily Mono = new("Cascadia Mono, Consolas, Courier New");
 
-    private readonly List<string>  _history = [];
-    private readonly Queue<string> _log     = new();
+    // shared by every terminal line (the status bar's and the pane's)
+    private static readonly List<string>  _history = [];
+    private static readonly Queue<string> _log     = new();
+
+    /// <summary>Raised after a line was added to the shared log (or it was cleared).</summary>
+    private static event EventHandler? LogChanged;
+
+    private readonly bool _docked;
 
     private readonly TextBox _input = new()
                                       {
@@ -43,26 +50,70 @@ public sealed class TerminalLine : UserControl
     private string?       _lastCompletion;
     private int           _completionIndex;
 
-    public TerminalLine()
+    public TerminalLine() : this(false) { }
+
+    /// <param name="docked">True for the terminal pane: the log fills the control above the input line, instead of opening in a popup.</param>
+    public TerminalLine(bool docked)
     {
+        _docked = docked;
         var dock = new DockPanel { LastChildFill = true, Margin = new Thickness(8, 0, 8, 0) };
         _prompt.SetResourceReference(TextBlock.ForegroundProperty, "Theme.TextMuted");
         DockPanel.SetDock(_prompt, Dock.Left);
         dock.Children.Add(_prompt);
         dock.Children.Add(_input);
-        Content = dock;
 
         _input.ToolTip = "Terminal: help lists the commands; every menu and toolbar command is a command too. Up and Down recall, Tab completes (Ctrl+`)";
         _input.SetResourceReference(ForegroundProperty, "Theme.Text");
         _input.SetResourceReference(TextBox.CaretBrushProperty, "Theme.Text");
         _input.PreviewKeyDown += OnKey;
+        _input.GotKeyboardFocus += (_, _) => _historyIndex = _history.Count; // the history is shared: Up recalls the latest line, whichever terminal typed it
 
-        var border = new Border { Width = 760, Height = 280, BorderThickness = new Thickness(1), Child = _logText };
-        border.SetResourceReference(Border.BorderBrushProperty, "Theme.Border");
         _logText.SetResourceReference(BackgroundProperty, "Theme.Background");
         _logText.SetResourceReference(ForegroundProperty, "Theme.Text");
-        _logPopup.Child           = border;
-        _logPopup.PlacementTarget = this;
+        _logText.Text = string.Join(Environment.NewLine, _log);
+
+        if (docked)
+        {
+            // the pane: the log above, the input line along the bottom edge
+            var inputRow = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = dock, Padding = new Thickness(0, 3, 0, 3) };
+            inputRow.SetResourceReference(Border.BorderBrushProperty, "Theme.Border");
+            DockPanel.SetDock(inputRow, Dock.Bottom);
+            var pane = new DockPanel { LastChildFill = true };
+            pane.Children.Add(inputRow);
+            pane.Children.Add(_logText);
+            pane.SetResourceReference(Panel.BackgroundProperty, "Theme.Background");
+            Content = pane;
+
+            // a click anywhere on the log (that does not select text) puts the cursor in the input line
+            _logText.PreviewMouseLeftButtonUp += (_, _) =>
+                                                 {
+                                                     if (_logText.SelectionLength == 0) FocusInput();
+                                                 };
+        }
+        else
+        {
+            Content = dock;
+            var border = new Border { Width = 760, Height = 280, BorderThickness = new Thickness(1), Child = _logText };
+            border.SetResourceReference(Border.BorderBrushProperty, "Theme.Border");
+            _logPopup.Child           = border;
+            _logPopup.PlacementTarget = this;
+        }
+
+        // the log is shared: follow what any terminal line adds to it (weakly, so a closed pane's line can go)
+        var weak = new WeakReference<TerminalLine>(this);
+        EventHandler? follow = null;
+        follow = (_, _) =>
+                 {
+                     if (!weak.TryGetTarget(out var line))
+                     {
+                         LogChanged -= follow;
+                         return;
+                     }
+
+                     line._logText.Text = string.Join(Environment.NewLine, _log);
+                     line._logText.ScrollToEnd();
+                 };
+        LogChanged += follow;
     }
 
     /// <summary>What runs the lines. Set once by the main window.</summary>
@@ -87,14 +138,14 @@ public sealed class TerminalLine : UserControl
 
     public void ShowLog()
     {
-        _logPopup.IsOpen = true;
+        if (!_docked) _logPopup.IsOpen = true;
         _logText.ScrollToEnd();
     }
 
     public void ClearLog()
     {
         _log.Clear();
-        _logText.Clear();
+        LogChanged?.Invoke(null, EventArgs.Empty);
     }
 
     /// <summary>While a macro is recorded the prompt turns red and says so.</summary>
@@ -155,16 +206,16 @@ public sealed class TerminalLine : UserControl
             case Key.Escape:
                 e.Handled = true;
                 _input.Clear();
-                Keyboard.ClearFocus();
+                if (!_docked) Keyboard.ClearFocus();
                 break;
         }
     }
 
     private void Complete()
     {
-        // only the first word completes; repeating Tab cycles through the matches
+        // the word at the end completes (after a command word, by what it takes); repeating Tab cycles through the matches
         string text = _input.Text;
-        if (text.Contains(' ') || _terminal is null) return;
+        if (_terminal is null) return;
 
         if (_lastCompletion is null || text != _lastCompletion)
         {
@@ -216,7 +267,6 @@ public sealed class TerminalLine : UserControl
             while (_log.Count > LogLimit) _log.Dequeue();
         }
 
-        _logText.Text = string.Join(Environment.NewLine, _log);
-        _logText.ScrollToEnd();
+        LogChanged?.Invoke(null, EventArgs.Empty);
     }
 }

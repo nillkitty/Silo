@@ -35,6 +35,7 @@ public sealed class SiloFileSettings : INotifyPropertyChanged
     private int                  _explodeThresholdMb = 64;
     private bool                 _newSilosAreArchives;
     private bool                 _reopenLastSilo = true;
+    private bool                 _registerFileTypes = true;
 
     private SiloFileSettings()
     {
@@ -67,6 +68,21 @@ public sealed class SiloFileSettings : INotifyPropertyChanged
         set => Set(ref _reopenLastSilo, value);
     }
 
+    /// <summary>
+    ///     Register .silo, .silx and silo: with Windows (Silo the default program) and offer Silo for .drawio, for this user.
+    ///     Done each time the main Silo starts; turning it off removes the registration. Default: true.
+    /// </summary>
+    public bool RegisterFileTypes
+    {
+        get => _registerFileTypes;
+        set
+        {
+            if (_registerFileTypes == value) return;
+            Set(ref _registerFileTypes, value);
+            _ = Task.Run(() => Silo.Platform.ShellRegistration.Apply(value));
+        }
+    }
+
     /// <summary>A simple Silo bigger than this many MB prompts (after a save) to be converted to an archive.</summary>
     public int ExplodeThresholdMb
     {
@@ -93,6 +109,7 @@ public sealed class SiloFileSettings : INotifyPropertyChanged
                 Instance._explodeThresholdMb  = Math.Clamp(s.ExplodeThresholdMb, 1, 100_000);
                 Instance._askToExplode        = s.AskToExplode;
                 Instance._reopenLastSilo      = s.ReopenLastSilo;
+                Instance._registerFileTypes   = s.RegisterFileTypes;
             }
         }
         catch
@@ -120,7 +137,8 @@ public sealed class SiloFileSettings : INotifyPropertyChanged
                                                                          NewSilosAreArchives = _newSilosAreArchives,
                                                                          ExplodeThresholdMb  = _explodeThresholdMb,
                                                                          AskToExplode        = _askToExplode,
-                                                                         ReopenLastSilo      = _reopenLastSilo
+                                                                         ReopenLastSilo      = _reopenLastSilo,
+                                                                         RegisterFileTypes   = _registerFileTypes
                                                                      }));
         }
         catch
@@ -140,5 +158,6 @@ public sealed class SiloFileSettings : INotifyPropertyChanged
         public int  ExplodeThresholdMb  { get; set; } = 64;
         public bool AskToExplode        { get; set; } = true;
         public bool ReopenLastSilo      { get; set; } = true;
+        public bool RegisterFileTypes   { get; set; } = true;
     }
 }

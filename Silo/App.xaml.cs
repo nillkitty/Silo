@@ -60,6 +60,13 @@ public partial class App : Application, IContainerHost
         get;
         set
         {
+            // the window follows this (its title, the Explorer...), so it changes on the UI thread whoever sets it
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.Invoke(() => ActiveSilo = value);
+                return;
+            }
+
             field = value;
             ActiveSiloChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -227,10 +234,15 @@ public partial class App : Application, IContainerHost
     /// </summary>
     public async Task<bool> CloseAllSilosAsync()
     {
-        foreach (var silo in OpenSilo.OpenSilos.ToList())
+        foreach (var silo in Dispatcher.Invoke(() => OpenSilo.OpenSilos.ToList()))
         {
-            ActiveSilo = silo; // so the person sees which Silo is being asked about
-            if (!await silo.CloseAsync()) return false;
+            // each on the UI thread, whatever thread the last one finished on: it asks the person, and the window follows it
+            bool closed = await Dispatcher.InvokeAsync(() =>
+                                                       {
+                                                           ActiveSilo = silo; // so the person sees which Silo is being asked about
+                                                           return silo.CloseAsync();
+                                                       }).Task.Unwrap();
+            if (!closed) return false;
         }
 
         return true;
@@ -333,9 +345,27 @@ public partial class App : Application, IContainerHost
         }
     }
 
+    private bool AskToCopySyntax(Silo.Providers.Data.SyntaxRecord syntax)
+    {
+        bool Ask()
+        {
+            string silo = ActiveSilo?.Name ?? "this Silo";
+            return Silo.Ui.Windows.PromptDialog.Show("Predefined syntax",
+                                                     $"\"{syntax.Name}\" is a predefined syntax that {silo} does not have.\n\n" +
+                                                     "Copy it into the Silo? A copy is kept with the Silo and can be changed there; " +
+                                                     "without one, the predefined syntax is used as it is.",
+                                                     ["Copy", "Don't Copy"]).Button == 0;
+        }
+
+        return Dispatcher.CheckAccess() ? Ask() : Dispatcher.Invoke(Ask);
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         _configLogging();
+
+        // a predefined syntax goes into a Silo only when the person says so, as it is first used
+        Silo.Providers.Definitions.SyntaxOffer.AskToCopy = AskToCopySyntax;
 
         // Exceptions that point at a bug (NotImplementedException, null dereferences...), caught or not: listed in the Problems
         // pane at View > User Level > Debug (Diagnostics/StrayExceptions.cs).
@@ -376,17 +406,44 @@ public partial class App : Application, IContainerHost
         // Working folders left behind by a crashed Silo process (those still in use are locked and skipped).
         _ = Task.Run(SiloArchive.SweepOrphans);
 
+        // The main window, except for /DRAW, which shows a stand-alone draw.io window instead. Set here rather than in App.xaml
+        // (StartupUri cannot be cleared once set); WPF reads it once this method returns.
+        if (Launch.Mode is not (LaunchMode.Draw or LaunchMode.Silx)) StartupUri = new Uri("/Ui/Windows/MainWindow.xaml", UriKind.Relative);
+
         base.OnStartup(e);
+
+        if (Launch.Mode == LaunchMode.Draw)
+        {
+            if (Launch.Target is not { } diagram || Silo.Drawio.Host.DrawioDesktopWindow.ShowFile(diagram) is null)
+                Silo.Drawio.Host.DrawioDesktopWindow.ShowNew();
+            return;
+        }
+
+        if (Launch.Mode == LaunchMode.Silx && Launch.Target is { } silx)
+        {
+            Dispatcher.BeginInvoke(new Action(async () => await Silo.Silx.SilxRuntime.StartAsync(silx, Launch.NoRun)));
+            return;
+        }
+
+        // .silo, .silx and silo: open with Silo (Windows' per-user registration; kept pointing at this copy)
+        if (Launch.Mode == LaunchMode.Stock && SiloFileSettings.Instance.RegisterFileTypes)
+            _ = Task.Run(() => Silo.Platform.ShellRegistration.Apply(true));
 
         // Later launches hand their documents to the stock instance through a named pipe.
         Silo.Actions.AppActions.Register(Actions, new Silo.Actions.AppHost(this));
+        global::Silo.Scripting.SiloApiActions.Register(Actions); // Silo.Save, Item.Create, Command.Run...: what scripts can do, from outside
+        global::Silo.Scripting.AgentActions.Register(Actions);   // App.State, Explorer.*, Connection.*, Task.*, Job.*, Diagram.Build: what an AI assistant needs too
         if (Launch.ServeRequests)
             SingleInstance.StartServer(HandleLaunchRequest, line => Silo.Actions.ActionProtocol.HandleAsync(Actions, line));
 
         // The document this launch is for (decided in Program.Main -- double-click in Explorer, "silo.exe file.silo", a URL) opens
         // once the window is up.
         // The status bar says so from the start, not from when the window has settled (the open is queued for idle time).
-        if (Launch.Target is { } target)
+        if (Launch.Target is { } address && LaunchArgs.IsSiloAddress(address))
+        {
+            Dispatcher.BeginInvoke(new Action(() => FollowSiloAddress(address)), DispatcherPriority.ApplicationIdle);
+        }
+        else if (Launch.Target is { } target)
         {
             var opening = AppStatus.Instance.Begin("Opening " + Path.GetFileName(target.TrimEnd('/', '\\')));
             Dispatcher.BeginInvoke(new Action(async () => await Commanding.OpenSiloCommand.OpenPathAsync(target, opening)),
@@ -460,9 +517,26 @@ public partial class App : Application, IContainerHost
     {
         Dispatcher.BeginInvoke(new Action(async () =>
                                           {
-                                              if (path is not null) await Commanding.OpenSiloCommand.OpenPathAsync(path);
                                               BringToFront();
+                                              if (LaunchArgs.IsSiloAddress(path)) FollowSiloAddress(path!);
+                                              else if (path is not null) await Commanding.OpenSiloCommand.OpenPathAsync(path);
                                           }));
+    }
+
+    /// <summary>Opens the place a <c>silo:</c> address names (a Lab, a tool, the main window); says so when it names none.</summary>
+    private static void FollowSiloAddress(string address)
+    {
+        try
+        {
+            var uri = new Uri(address);
+            if (Silo.Connectors.Web.InternalBrowsers.InSilo.Accepts(uri)) Silo.Connectors.Web.InternalBrowsers.InSilo.Launch(uri);
+            else Status($"Nothing in Silo opens {address} yet");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Following {address} failed", address);
+            Status($"Could not open {address}: {ex.Message}");
+        }
     }
 
     /// <summary>Restores and activates the main window.</summary>

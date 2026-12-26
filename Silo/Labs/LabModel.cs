@@ -322,6 +322,12 @@ public sealed record LabParameterSource(LabOwner Owner, string Title, LabParamet
 /// </summary>
 public interface ILabModel
 {
+    /// <summary>
+    ///     The accent colour of a two-tone icon where the Lab shows it (Library tiles, ribbon buttons): a Lab whose icons stand for kinds of
+    ///     thing colours each its own way. Null keeps the icon's own palette colour.
+    /// </summary>
+    System.Windows.Media.Brush? IconAccent(string? iconKey) => null;
+
     /// <summary>The kinds of subject the Lab studies.</summary>
     IReadOnlyList<LabSubjectType> SubjectTypes { get; }
 

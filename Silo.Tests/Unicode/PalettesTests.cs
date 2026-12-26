@@ -135,4 +135,51 @@ public class PalettesTests
     {
         Assert.That(PaletteRules.Fit(room, pitch), Is.EqualTo(expected));
     }
+
+    [Test]
+    public void AGroupMovesToAnotherPageWithItsLabelsAndFold()
+    {
+        var from = new PalettePage { CodePoints = [1, 2, 3, 4], Groups = { [2] = "A", [3] = "A", [4] = "B" }, Labels = { [2] = "two" }, Collapsed = ["A"] };
+        var to   = new PalettePage { CodePoints = [9, 3, 7], Groups = { [9] = "A", [7] = "C" }, Labels = { [3] = "three" } };
+
+        int moved = PaletteRules.MoveGroupToPage(from, to, "A");
+
+        Assert.That(moved, Is.EqualTo(2));
+        Assert.That(from.CodePoints, Is.EqualTo(new[] { 1, 4 }));
+        Assert.That(from.Groups.Keys, Is.EqualTo(new[] { 4 }));
+        Assert.That(from.Labels, Is.Empty);
+        Assert.That(from.Collapsed, Is.Empty);
+        Assert.That(to.CodePoints, Is.EqualTo(new[] { 9, 2, 3, 7 }), "after the page's own A, each character once");
+        Assert.That(to.GroupOf(2), Is.EqualTo("A"));
+        Assert.That(to.GroupOf(3), Is.EqualTo("A"));
+        Assert.That(to.LabelOf(2), Is.EqualTo("two"));
+        Assert.That(to.LabelOf(3), Is.EqualTo("three"), "a label the other page had is kept when the moved one has none");
+        Assert.That(to.Collapsed, Is.EqualTo(new[] { "A" }));
+    }
+
+    [Test]
+    public void TheUngroupedCharactersMoveToTheEndOfAnotherPage()
+    {
+        var from = new PalettePage { CodePoints = [1, 2], Groups = { [2] = "A" } };
+        var to   = new PalettePage { CodePoints = [5], Groups = { [5] = "B" } };
+
+        Assert.That(PaletteRules.MoveGroupToPage(from, to, null), Is.EqualTo(1));
+        Assert.That(to.CodePoints, Is.EqualTo(new[] { 5, 1 }));
+        Assert.That(to.GroupOf(1), Is.Null);
+        Assert.That(from.CodePoints, Is.EqualTo(new[] { 2 }));
+    }
+
+    [Test]
+    public void LabelsComeFromTheCollectionAndAreKept()
+    {
+        var pages = PaletteRules.PagesFromCollection([new CollectedCharacter(new CodePoint(0x41), "Ay"), new CollectedCharacter(new CodePoint(0x42))], [], false);
+        Assert.That(pages[0].LabelOf(0x41), Is.EqualTo("Ay"));
+        Assert.That(pages[0].LabelOf(0x42), Is.Null);
+
+        var palette = new PaletteDefinition { Pages = [new PalettePage { CodePoints = [1], Labels = { [1] = "one", [2] = "gone" } }], ShowLabels = true };
+        var back    = JsonConvert.DeserializeObject<PaletteDefinition>(JsonConvert.SerializeObject(palette))!;
+        PaletteRules.Normalize(back);
+        Assert.That(back.ShowLabels, Is.True);
+        Assert.That(back.Pages[0].Labels.Keys, Is.EqualTo(new[] { 1 }), "a label for a character not on the page is dropped");
+    }
 }

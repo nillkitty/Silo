@@ -235,6 +235,13 @@ public static class ToolbarCatalog
         Add("silo.export.all",   "Silo", "Export _All...",   "Export everything in the Silo", "TbExport", () => Active?.Commands.ExportAll, null, MenuGroups.ExportList);
         Add("silo.import",       "Silo", "_Import Data...",  "Import data files into the Silo", "TbImport", () => Active?.Commands.ImportData, null, MenuGroups.ImportList);
 
+        // ---- Tools and View: terminals ----------------------------------------------------------------
+        items.Add(new ToolbarItemDef("tools.externalterminal", "Tools", "Open E_xternal Terminal",
+                                     "Open a terminal window with Silo on the PATH (run silo help in it), in the active Silo's folder", "Terminal",
+                                     Command: new DelegateCommand(_ => Silo.Ui.ExternalTerminal.Open()), MenuGroup: MenuGroups.ToolsMgmt));
+        items.Add(new ToolbarItemDef("view.terminalpane", "View", "Terminal _Pane", "Show or hide the Terminal pane (Ctrl+Shift+`)", "TerminalPane",
+                                     Command: new DelegateCommand(_ => Silo.Ui.TerminalTool.TogglePane()), Gesture: "Ctrl+Shift+`"));
+
         // ---- structure -------------------------------------------------------------------------
         items.Add(new ToolbarItemDef(ToolbarLayout.NodeCommandsId, "Node", "Node commands",
                                      "The commands of the node selected in the Explorer (they change with the selection)", "Nodes", ToolbarItemKind.NodeCommands));

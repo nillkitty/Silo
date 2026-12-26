@@ -6,8 +6,8 @@ using Silo.Providers.Definitions;
 namespace Silo.Tests.DbModel;
 
 /// <summary>
-///     What <c>EntitySchema.EnsureFixedSchemas</c> does for the enum and syntax tables: creates them, and seeds the
-///     predefined syntaxes once.
+///     What <c>EntitySchema.EnsureFixedSchemas</c> does for the enum and syntax tables: creates them empty. Predefined
+///     syntaxes are not copied in up front (see <c>SyntaxOfferTests</c>).
 /// </summary>
 public class SchemaSeedTests
 {
@@ -68,48 +68,22 @@ public class SchemaSeedTests
     }
 
     [Test]
-    public void A_new_silo_gets_the_predefined_syntaxes_and_empty_enum_tables()
+    public void A_new_silo_gets_empty_syntax_and_enum_tables()
     {
         EntitySchema.EnsureFixedSchemas(_conn, SiloLayout.Simple);
 
-        Assert.That(Count(SyntaxTable), Is.EqualTo(SyntaxSeeds.Defaults.Count));
+        Assert.That(Count(SyntaxTable), Is.EqualTo(0));
         Assert.That(Count(SiloLayout.Simple.Table(EntitySchema.MetaverseAlias, nameof(MvEnum))), Is.EqualTo(0));
         Assert.That(Count(SiloLayout.Simple.Table(EntitySchema.MetaverseAlias, nameof(MvEnumValue))), Is.EqualTo(0));
-
-        var seeded = SyntaxRows.GetAll(_conn, null, SyntaxTable);
-        Assert.That(seeded.Select(s => s.Name),                   Does.Contain("Timestamp"));
-        Assert.That(seeded.Select(s => s.Name),                   Does.Contain("SecurityIdentifier"));
-        Assert.That(seeded.Single(s => s.Name == "JToken").Alias, Is.EqualTo("jtok"));
     }
 
     [Test]
-    public void Opening_the_silo_again_does_not_add_what_was_deleted_nor_duplicate_what_is_there()
-    {
-        EntitySchema.EnsureFixedSchemas(_conn, SiloLayout.Simple);
-        Exec($"DELETE FROM {SyntaxTable} WHERE [Name] = 'Csv'");
-
-        EntitySchema.EnsureFixedSchemas(_conn, SiloLayout.Simple);
-        Assert.That(Count(SyntaxTable), Is.EqualTo(SyntaxSeeds.Defaults.Count - 1)); // the table existed, so nothing is seeded again
-
-        Exec($"DELETE FROM {SyntaxTable}");
-        EntitySchema.EnsureFixedSchemas(_conn, SiloLayout.Simple);
-        Assert.That(Count(SyntaxTable), Is.EqualTo(0)); // deleting them all sticks too
-    }
-
-    [Test]
-    public void A_silo_made_before_syntaxes_existed_gets_them_when_it_is_opened()
+    public void A_silo_made_before_syntaxes_existed_gets_an_empty_table_when_it_is_opened()
     {
         EntitySchema.EnsureFixedSchemas(_conn, SiloLayout.Simple);
         Exec($"DROP TABLE {SyntaxTable}"); // what an older build's file looks like
 
         EntitySchema.EnsureFixedSchemas(_conn, SiloLayout.Simple);
-        Assert.That(Count(SyntaxTable), Is.EqualTo(SyntaxSeeds.Defaults.Count));
-    }
-
-    [Test]
-    public void Seeding_can_be_left_out_when_the_rows_are_about_to_be_copied_in()
-    {
-        EntitySchema.EnsureFixedSchemas(_conn, SiloLayout.Simple, false);
         Assert.That(Count(SyntaxTable), Is.EqualTo(0));
     }
 }

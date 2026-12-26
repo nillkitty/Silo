@@ -1,4 +1,13 @@
-namespace Silo.Unicode;
+﻿namespace Silo.Unicode;
+
+/// <summary>Where a group goes when it is moved among the others.</summary>
+public enum GroupMove
+{
+    First,
+    Up,
+    Down,
+    Last
+}
 
 /// <summary>A stretch of neighbouring items that are in the same group (<see cref="Name" /> null: in none).</summary>
 public sealed record GroupRun(string? Name, int Start, int Count);
@@ -101,5 +110,59 @@ public static class GlyphGroups
         for (int i = 0; i < list.Count; i++) first.TryAdd(Clean(groupOf(list[i])) ?? string.Empty, i);
 
         return list.OrderBy(t => first[Clean(groupOf(t)) ?? string.Empty]).ThenBy(key).ToList();
+    }
+
+    /// <summary>
+    ///     The groups in the order they are shown: each group's name (null: the items in no group) by where it first appears.
+    /// </summary>
+    public static List<string?> Order(int count, Func<int, string?> groupOf)
+    {
+        var order = new List<string?>();
+        for (int i = 0; i < count; i++)
+        {
+            string? name = Clean(groupOf(i));
+            if (!order.Contains(name)) order.Add(name);
+        }
+
+        return order;
+    }
+
+    /// <summary>Whether <paramref name="group" /> can move that way (it is not already first or last among the groups).</summary>
+    public static bool CanMove(int count, Func<int, string?> groupOf, string? group, GroupMove move)
+    {
+        var order = Order(count, groupOf);
+        int at    = order.IndexOf(Clean(group));
+        if (at < 0 || order.Count < 2) return false;
+
+        return move is GroupMove.First or GroupMove.Up ? at > 0 : at < order.Count - 1;
+    }
+
+    /// <summary>
+    ///     Moves a whole group (null: the items in no group) before or after the other groups. Each group is a block in the order its first item has:
+    ///     a group split into several runs comes together where its first run was, in the order its items had. Returns whether anything moved.
+    /// </summary>
+    public static bool MoveGroup<T>(List<T> list, string? group, GroupMove move, Func<T, string?> groupOf)
+    {
+        group = Clean(group);
+        var order = Order(list.Count, i => groupOf(list[i]));
+        int at    = order.IndexOf(group);
+        if (at < 0) return false;
+
+        int to = move switch
+                 {
+                     GroupMove.First => 0,
+                     GroupMove.Up    => Math.Max(0, at - 1),
+                     GroupMove.Down  => Math.Min(order.Count - 1, at + 1),
+                     _               => order.Count - 1
+                 };
+        if (to == at) return false;
+
+        order.RemoveAt(at);
+        order.Insert(to, group);
+
+        var blocks = list.GroupBy(t => Clean(groupOf(t))).ToDictionary(g => g.Key ?? string.Empty, g => g.ToList(), StringComparer.Ordinal);
+        list.Clear();
+        foreach (string? name in order) list.AddRange(blocks[name ?? string.Empty]);
+        return true;
     }
 }

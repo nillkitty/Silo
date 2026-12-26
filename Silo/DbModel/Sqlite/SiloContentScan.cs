@@ -55,6 +55,7 @@ public static class SiloContentScan
 
         return $"This Silo contains {names.Count} program file{(names.Count == 1 ? "" : "s")}:\n\n{list}\n\n" +
                "This version of Silo does not load or run code from Silo files, so " + (names.Count == 1 ? "it" : "they") +
-               " will be ignored. They are kept in the file, and the rest of the Silo opens normally.";
+               " will be ignored. They are kept in the file, and the rest of the Silo opens normally.\n\n" +
+               "To ship a Silo with code that runs, publish it to a Silx (Silo > Publish to Silx...).";
     }
 }

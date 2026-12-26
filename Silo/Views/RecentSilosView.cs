@@ -240,6 +240,17 @@ public class RecentSilosView : UserControl
         DockPanel.SetDock(reopen, Dock.Bottom);
         root.Children.Add(reopen);
 
+        var register = new CheckBox
+                       {
+                           Content   = "Open .silo, .silx and silo: links with Silo (and offer it for .drawio)",
+                           IsChecked = settings.RegisterFileTypes,
+                           ToolTip   = "Registers Silo with Windows for your account. A program you already chose in Default apps keeps its place.",
+                           Margin    = new Thickness(0, 4, 0, 0)
+                       };
+        register.Click += (_, _) => settings.RegisterFileTypes = register.IsChecked == true;
+        DockPanel.SetDock(register, Dock.Bottom);
+        root.Children.Add(register);
+
         _list = new ListBox { BorderThickness = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Stretch };
         _list.SetResourceReference(BackgroundProperty, "Theme.Background");
         _list.MouseDoubleClick += OnDoubleClick;

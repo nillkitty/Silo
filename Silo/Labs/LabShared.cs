@@ -76,7 +76,9 @@ public interface ILabProblems
 /// <param name="IsTemplate">Whether it comes with the app rather than from the Silo.</param>
 /// <param name="ToolTip">A fuller description.</param>
 /// <param name="Delete">Removes it from the Silo; null when it cannot be removed.</param>
-public sealed record LabLibraryEntry(string Name, string? Kind, string? Detail, string IconKey, Action Open, bool IsCurrent = false, bool IsTemplate = false, string? ToolTip = null, Action? Delete = null);
+/// <param name="Accent">The accent colour of its icon (a two-tone one); null for the icon's own.</param>
+public sealed record LabLibraryEntry(string Name, string? Kind, string? Detail, string IconKey, Action Open, bool IsCurrent = false, bool IsTemplate = false, string? ToolTip = null, Action? Delete = null,
+                                     System.Windows.Media.Brush? Accent = null);
 
 /// <summary>A group of entries of the Library pane under a heading.</summary>
 /// <param name="Title">The heading.</param>
@@ -84,7 +86,8 @@ public sealed record LabLibraryEntry(string Name, string? Kind, string? Detail, 
 /// <param name="Entries">The entries.</param>
 /// <param name="IsTemplate">Whether the entries are the ready-made ones that come with the app.</param>
 /// <param name="Note">Shown instead of entries when there are none ("No Silo is open").</param>
-public sealed record LabLibrarySection(string Title, string? IconKey, IReadOnlyList<LabLibraryEntry> Entries, bool IsTemplate = false, string? Note = null);
+/// <param name="Tiles">Show the entries as icon tiles (a palette, like draw.io's shapes) that can be dragged onto the Lab's main view, not as rows.</param>
+public sealed record LabLibrarySection(string Title, string? IconKey, IReadOnlyList<LabLibraryEntry> Entries, bool IsTemplate = false, string? Note = null, bool Tiles = false);
 
 /// <summary>What a session says about the items in the Silo that its Lab can open.</summary>
 public interface ILabLibrary
@@ -412,7 +415,8 @@ internal static class LabColors
                                                                                   ["qr"]     = (0x4A, 0x55, 0x68), // slate
                                                                                   ["menu"]   = (0xB8, 0x8A, 0x0E), // ochre
                                                                                   ["state"]  = (0x2F, 0x6F, 0xB0), // steel blue
-                                                                                  ["shell"]  = (0x6B, 0x4F, 0xBB)  // indigo
+                                                                                  ["shell"]  = (0x6B, 0x4F, 0xBB), // indigo
+                                                                                  ["vibe"]   = (0xE0, 0x3E, 0x9A)  // hot pink
                                                                               };
 
     private static readonly Dictionary<string, Brush> Cache = new(StringComparer.OrdinalIgnoreCase);
@@ -563,7 +567,90 @@ internal sealed class LabLibraryInspector : SharedPane
 
             _list.Items.Add(LabUi.Section(section.Title, section.IsTemplate, section.IconKey));
             if (section.Note is not null) _list.Items.Add(LabUi.Note(section.Note));
-            foreach (var entry in section.Entries) _list.Items.Add(Item(entry));
+            if (section.Tiles && section.Entries.Count > 0) _list.Items.Add(Tiles(section.Entries));
+            else
+                foreach (var entry in section.Entries)
+                    _list.Items.Add(Item(entry));
+        }
+    }
+
+    /// <summary>The data format of a Library entry being dragged (the <see cref="LabLibraryEntry" /> itself).</summary>
+    public static readonly string DragFormat = typeof(LabLibraryEntry).FullName!;
+
+    private const double TileWidth = 74;
+
+    /// <summary>A palette of entries: a big icon over each name, double-click or drag one onto the main view.</summary>
+    private static ListBoxItem Tiles(IReadOnlyList<LabLibraryEntry> entries)
+    {
+        var wrap = new WrapPanel { Margin = new Thickness(2, 0, 2, 4) };
+        foreach (var entry in entries) wrap.Children.Add(Tile(entry));
+        return new ListBoxItem { Content = wrap, Focusable = false, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0) };
+    }
+
+    private static Border Tile(LabLibraryEntry entry)
+    {
+        var face  = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        if (LabUi.Icon(entry.IconKey, 28) is { } glyph)
+        {
+            if (entry.Accent is not null) Silo.Design.IconAccents.SetBrush(glyph, entry.Accent);
+            glyph.HorizontalAlignment = HorizontalAlignment.Center;
+            glyph.Margin              = new Thickness(0, 2, 0, 3);
+            face.Children.Add(glyph);
+        }
+
+        var name = new TextBlock { Text = entry.Name, FontSize = 10.5, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, LineHeight = 12, MaxHeight = 37, TextTrimming = TextTrimming.CharacterEllipsis };
+        name.SetResourceReference(TextBlock.ForegroundProperty, "Theme.Text");
+        face.Children.Add(name);
+
+        string tip  = (entry.ToolTip ?? entry.Detail ?? entry.Name).Replace("Double-click", "Double-click or drag");
+        var    tile = new Border
+                      {
+                          Width = TileWidth, MinHeight = 66, Margin = new Thickness(2), Padding = new Thickness(3), CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1),
+                          Background = Brushes.Transparent, Child = face, Cursor = Cursors.Hand, ToolTip = entry.Kind is { Length: > 0 } kind ? $"{entry.Name} ({kind})\n{tip}" : $"{entry.Name}\n{tip}"
+                      };
+        tile.BorderBrush = Brushes.Transparent;
+        tile.MouseEnter += (_, _) => tile.SetResourceReference(Border.BorderBrushProperty, "Theme.Accent");
+        tile.MouseLeave += (_, _) => tile.BorderBrush = Brushes.Transparent;
+
+        Point? down = null;
+        tile.MouseLeftButtonDown += (_, e) =>
+                                    {
+                                        e.Handled = true; // the list does not select the row of tiles
+                                        if (e.ClickCount == 2)
+                                        {
+                                            down = null;
+                                            Open(entry);
+                                            return;
+                                        }
+
+                                        down = e.GetPosition(tile);
+                                    };
+        tile.MouseLeftButtonUp += (_, _) => down = null;
+        tile.MouseMove += (_, e) =>
+                          {
+                              if (down is not { } start || e.LeftButton != MouseButtonState.Pressed) return;
+
+                              var at = e.GetPosition(tile);
+                              if (Math.Abs(at.X - start.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(at.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+
+                              down = null;
+                              var data = new DataObject();
+                              data.SetData(DragFormat, entry);
+                              data.SetText(entry.Name);
+                              DragDrop.DoDragDrop(tile, data, DragDropEffects.Copy);
+                          };
+        return tile;
+    }
+
+    private static void Open(LabLibraryEntry entry)
+    {
+        try
+        {
+            entry.Open();
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Opening {Name} from the library failed", entry.Name);
         }
     }
 

@@ -32,7 +32,7 @@ public static class SyntaxSilo
     {
         try
         {
-            return Store?.FindSyntax(nameOrAlias.Trim());
+            return Store is { } store ? Silo.Providers.Definitions.SyntaxOffer.Resolve(store, nameOrAlias) : null;
         }
         catch (Exception ex)
         {

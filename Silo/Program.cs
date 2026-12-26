@@ -25,6 +25,7 @@ namespace Silo;
 ///             <c>silo</c> with no arguments, or <c>silo --gui ...</c>, starts <c>silo.exe</c> detached and returns,
 ///             like <c>devenv</c>.
 ///         </item>
+///         <item><c>silo /DRAW [file]</c> (either copy) opens just a stand-alone draw.io window, with no main Silo window.</item>
 ///     </list>
 ///     Command mode never touches <see cref="App" />, so no WPF is initialised.
 /// </remarks>
@@ -43,6 +44,10 @@ internal static class Program
         {
             if (args.Length == 0) return LaunchGui(self!,                                            []);
             if (args[0].Equals("--gui", StringComparison.OrdinalIgnoreCase)) return LaunchGui(self!, args[1..]);
+            if (LaunchArgs.IsDrawSwitch(args[0])) return LaunchGui(self!,                                  args);
+            if (args[0].Equals("/NORUN", StringComparison.OrdinalIgnoreCase) || Silo.Silx.SilxPackage.IsSilxPath(args[0]) ||
+                LaunchArgs.IsSiloAddress(args[0]))
+                return LaunchGui(self!, args);
 
             return SiloCli.Run(args);
         }

@@ -62,7 +62,16 @@ public sealed class NotebookCell
 
     /// <summary>The metadata of the cell as it was read, kept so what other tools put there survives a save.</summary>
     internal JObject? Metadata { get; set; }
+
+    /// <summary>
+    ///     Files a Markdown cell carries (pasted images), by name: its text shows one as <c>![](attachment:name)</c>. Kept in the
+    ///     notebook as Jupyter keeps them (the cell's <c>attachments</c>).
+    /// </summary>
+    public Dictionary<string, CellAttachment> Attachments { get; } = new(StringComparer.Ordinal);
 }
+
+/// <summary>A file a cell carries: its MIME type and its bytes.</summary>
+public sealed record CellAttachment(string Mime, byte[] Data);
 
 /// <summary>
 ///     A notebook: cells of text and code, run in order into a shared state per language (a variable a C# cell makes is there for
@@ -83,6 +92,15 @@ public sealed class Notebook
 
     /// <summary>Whether responses are written out as if by hand (<see cref="OutputView" />).</summary>
     public bool Ghostwriter { get; set; } = true;
+
+    /// <summary>The font code and text are written in, whatever the paper; null for the usual one.</summary>
+    public string? CodeFont { get; set; }
+
+    /// <summary>The font responses are written in, whatever the paper; null for the paper's hand.</summary>
+    public string? ResponseFont { get; set; }
+
+    /// <summary>Whether responses are written in bold (they are, unless the person turns it off).</summary>
+    public bool ResponseBold { get; set; } = true;
 
     /// <summary>The notebook's metadata as read, kept for a save (Silo writes its own parts over it).</summary>
     internal JObject? Metadata { get; set; }
@@ -120,7 +138,11 @@ public static class Ipynb
                                      ["language"]     = language?.JupyterName ?? notebook.Language
                                  };
         metadata["language_info"] = new JObject { ["name"] = language?.JupyterName ?? notebook.Language };
-        metadata["silo"]           = new JObject { ["name"] = notebook.Name, ["language"] = notebook.Language, ["motif"] = notebook.Motif, ["ghostwriter"] = notebook.Ghostwriter };
+        var silo = new JObject { ["name"] = notebook.Name, ["language"] = notebook.Language, ["motif"] = notebook.Motif, ["ghostwriter"] = notebook.Ghostwriter };
+        if (notebook.CodeFont is { } codeFont) silo["codeFont"]             = codeFont;
+        if (notebook.ResponseFont is { } responseFont) silo["responseFont"] = responseFont;
+        if (!notebook.ResponseBold) silo["responseBold"]                    = false;
+        metadata["silo"] = silo;
 
         var cells = new JArray();
         foreach (var cell in notebook.Cells)
@@ -133,6 +155,8 @@ public static class Ipynb
                         ["metadata"]  = cellMeta,
                         ["source"]    = Lines(cell.Source)
                     };
+            if (cell.Kind == CellKind.Markdown && cell.Attachments.Count > 0)
+                o["attachments"] = new JObject(cell.Attachments.Select(a => new JProperty(a.Key, new JObject { [a.Value.Mime] = Convert.ToBase64String(a.Value.Data) })));
 
             if (cell.Kind == CellKind.Code)
             {
@@ -194,7 +218,10 @@ public static class Ipynb
                                       ?? NotebookLanguages.FromJupyter((string?)metadata.SelectToken("kernelspec.language") ?? (string?)metadata.SelectToken("language_info.name"))
                                       ?? NotebookLanguages.Default,
                            Motif       = (string?)metadata.SelectToken("silo.motif"),
-                           Ghostwriter = (bool?)metadata.SelectToken("silo.ghostwriter") ?? true
+                           Ghostwriter  = (bool?)metadata.SelectToken("silo.ghostwriter") ?? true,
+                           CodeFont     = (string?)metadata.SelectToken("silo.codeFont"),
+                           ResponseFont = (string?)metadata.SelectToken("silo.responseFont"),
+                           ResponseBold = (bool?)metadata.SelectToken("silo.responseBold") ?? true
                        };
 
         foreach (var c in cells.OfType<JObject>())
@@ -211,6 +238,18 @@ public static class Ipynb
                             ?? NotebookLanguages.FromJupyter((string?)c.SelectToken("metadata.dotnet_interactive.language") ??
                                                              (string?)c.SelectToken("metadata.polyglot_notebook.kernelName"));
             if (cell.Language == notebook.Language) cell.Language = null;
+
+            if (c["attachments"] is JObject attachments)
+                foreach (var attachment in attachments.Properties())
+                    if (attachment.Value is JObject bundle && bundle.Properties().FirstOrDefault() is { } first)
+                        try
+                        {
+                            cell.Attachments[attachment.Name] = new CellAttachment(first.Name, Convert.FromBase64String(Text(first.Value)));
+                        }
+                        catch (FormatException)
+                        {
+                            // not base64: left out
+                        }
 
             if (c["outputs"] is JArray outputs)
                 foreach (var output in outputs.OfType<JObject>())

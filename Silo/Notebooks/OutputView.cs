@@ -211,6 +211,7 @@ public sealed class OutputView : StackPanel
                     {
                         FontFamily           = _style.ResponseFont,
                         FontSize             = _style.ResponseSize,
+                        FontWeight           = _style.ResponseWeight,
                         Foreground           = InkOf(kind),
                         LineHeight           = _style.LineHeight,
                         LineStackingStrategy = LineStackingStrategy.BlockLineHeight,

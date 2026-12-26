@@ -155,6 +155,13 @@ public record AppCommand : ICommand, INotifyPropertyChanged
 
     public async void Execute(object? parameter)
     {
+        // a command acts on the window: one run from a script, a notebook or another thread runs on the UI thread
+        if (System.Windows.Application.Current?.Dispatcher is { } ui && !ui.CheckAccess())
+        {
+            ui.InvokeAsync(() => Execute(parameter));
+            return;
+        }
+
         if (_toggle is { } t)
         {
             await t.ToggleAsync(parameter);

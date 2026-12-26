@@ -11,6 +11,9 @@ public class AppIdentity : IAppIdentity
     public static string             AppName  => Branding.AppName ?? "Silo";
     public static BrandedAppIdentity Branding => field ??= BrandedAppIdentity.Get();
 
+    /// <summary>The name for the title bar: the branded short name, else <see cref="AppName" />.</summary>
+    public static string ShortAppName => Branding.ShortName ?? AppName;
+
     /// <summary>
     ///     Gets the app's own icon, used when the branding does not set one
     /// </summary>
@@ -118,6 +121,16 @@ public class BrandedAppIdentity
     ///     Sets a name to use when referring to the application
     /// </summary>
     public string? AppName { get; set; }
+
+    /// <summary>
+    ///     Sets a shorter name for the title bar
+    /// </summary>
+    public string? ShortName { get; set; }
+
+    /// <summary>
+    ///     Sets the taskbar identity (AppUserModelID) of the main window
+    /// </summary>
+    public string? UserKey { get; set; }
 
     /// <summary>
     ///     Sets an image to use for the background of the main app window (behind all panes)

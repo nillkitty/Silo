@@ -74,7 +74,8 @@ public static class DefinedTypes
 
     /// <summary>
     ///     The <c>syntax:Name</c> type for the lookup (by name or alias), or null when the lookup is for another prefix,
-    ///     there is no store, no such syntax, or the syntax cannot be built.
+    ///     there is no store, no such syntax, or the syntax cannot be built. A predefined syntax the Silo lacks is offered
+    ///     for copying (<see cref="SyntaxOffer" />).
     /// </summary>
     public static IType? LookupSyntax(ISyntaxStore? store, TypeLookup lookup)
     {
@@ -84,7 +85,7 @@ public static class DefinedTypes
         string name = DefinitionNames.LastSegment(lookup.Name);
         if (name.Length == 0) return null;
 
-        if (store.FindSyntax(name) is not { } found) return null;
+        if (SyntaxOffer.Resolve(store, name) is not { } found) return null;
         return StoredSyntax.TryCreate(found, out var syntax, out _) ? new DefinedSyntax(found, syntax!) : null;
     }
 }

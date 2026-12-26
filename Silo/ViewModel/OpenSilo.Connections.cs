@@ -229,6 +229,9 @@ public partial class OpenSilo
         if (_pending.Remove(id, out var node)) Nodes.RemoveNode(node);
     }
 
+    /// <summary>The live connection that was brought back from (or saved as) the saved connection <paramref name="id" />, or null.</summary>
+    public IConnection? ConnectionOfRecord(long id) => _savedIds.FirstOrDefault(p => p.Value == id).Key;
+
     /// <summary>
     ///     Takes a connection out of the Silo for good: from the Explorer, from the live connections and from the saved
     ///     list.
@@ -237,7 +240,16 @@ public partial class OpenSilo
     {
         connection.Required();
 
-        await connection.Remove();
+        try
+        {
+            await connection.Remove();
+        }
+        catch (Exception ex)
+        {
+            // a connection that fails to shut down cleanly (a dead server, a missing file) still leaves the Silo
+            Log.Warning(ex, "Closing the connection {Name} while removing it failed", connection.DisplayText);
+        }
+
         Connections.Remove(connection);
 
         if (_savedIds.Remove(connection, out var id) && Data is IConnectionStore store)

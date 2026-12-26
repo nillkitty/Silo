@@ -30,3 +30,16 @@ From the stock instance, File > Open or drag/drop:
 * `/P` (also `-p`, `--solo`) forces Solo for a normal Silo.
 * If the stock instance holds the mutex but does not answer within 5 s, the launch opens the document itself rather than
   losing it.
+
+## Other launches
+
+* **`/DRAW [file]`** -- only a stand-alone draw.io window (`Drawio/Host/DrawioDesktopWindow`), no main window, its own process.
+* **`file.silx`** -- a Silo executable runs in its own process (`LaunchMode.Silx`, `Silx/SilxRuntime`): its entry code
+  (after the trust prompt) or its manifest decides whether the Silo inside opens in a main window and which experience
+  (lightbox, window, fullscreen) is shown. **`/NORUN file.silx`** only opens the Silo inside. From a running Silo,
+  File > Open of a `.silx` launches it the same way.
+* **`silo:` address** -- goes to the stock instance (started if none is running), which follows it (`SiloRoute`: a Lab, a
+  tool, the main window).
+
+Windows is told about `.silo`, `.silx`, `silo:` (Silo the default) and `.drawio` (Open with only) by
+`Platform/ShellRegistration` each time the stock instance starts, per user, unless turned off in the Recent view.

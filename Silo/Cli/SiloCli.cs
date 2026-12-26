@@ -108,6 +108,8 @@ internal static class SiloCli
         Console.WriteLine("Options:");
         Console.WriteLine("  --gui       Start the app even when run as a command (silo --gui [file]).");
         Console.WriteLine("  --cli       With silo.exe, run a command instead of starting the app.");
+        Console.WriteLine("  /DRAW       Open just a draw.io window, no main Silo window (silo /DRAW [diagram.drawio]).");
+        Console.WriteLine("  file.silx   Run a Silo executable; add /NORUN to open the Silo inside without running it.");
         return 0;
     }
 

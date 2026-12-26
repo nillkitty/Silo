@@ -1,10 +1,32 @@
 ﻿<SiloTemplate xmlns="clr-namespace:Silo.Contracts.Core"
               xmlns:z="clr-namespace:Silo.DbModel.Global"
+              xmlns:d="clr-namespace:Silo.DbModel"
+              xmlns:markup="http://schemas.microsoft.com/winfx/2006/xaml"
+              xmlns:source="clr-namespace:Silo.Providers.Data.Source"
+              xmlns:shape="clr-namespace:Silo.Providers.Data.Shape"
               Name="Starter" Description="Includes a number of common pre-existing types, 
               interfaces, examples; just delete anything you don't want.">
 
-    <z:Connection>
+	<d:Placeholder Name="Source Directory" PlaceholderForType="{markup:Type source:IDataSource}"
+                          Description="The directory which is the authoritative source">
+		<d:Placeholder.PlaceholderContent>
+            <SampleData Include="Contoso" />
+        </d:Placeholder.PlaceholderContent>
+    </d:Placeholder>
 
-    </z:Connection>      
-    
+	<d:Placeholder Name="Destination Directory" PlaceholderForType="{markup:Type source:IDataSource}">
+        <d:Placeholder.PlaceholderContent>
+            <SampleData Include="TailspinToys" />
+        </d:Placeholder.PlaceholderContent>
+	</d:Placeholder>
+
+    <d:Placeholder Name="Object Classes and Direction" 
+                   Arity="OneOrMore" 
+                   PlaceholderForType="{markup:Type shape:IType}"
+                   Description="Details each type which is imported and/or exported and the direction the type is synchronized">
+        <d:Placeholder.PlaceholderContent>
+            <d:Picker Id="Types" MultiSelect="true" />
+        </d:Placeholder.PlaceholderContent>
+    </d:Placeholder>
+
 </SiloTemplate>

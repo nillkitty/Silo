@@ -23,7 +23,7 @@ public sealed partial class SqliteDatabaseProvider
         catch (SqliteException ex) when (IsMissingSchema(ex))
         {
             Log.Warning(ex, "The Silo is missing part of its schema ({message}); repairing it and trying again", ex.Message);
-            EntitySchema.EnsureFixedSchemas(_conn, _layout, false);
+            EntitySchema.EnsureFixedSchemas(_conn, _layout);
             return operation();
         }
     }

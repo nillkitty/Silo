@@ -3,7 +3,12 @@ using Silo.Providers.Adapter;
 namespace Silo.Actions;
 
 /// <summary>One named argument of a <see cref="ISiloAction" />.</summary>
-public sealed record ActionParameter(string Name, Type Type, bool Required = true, object? Default = null);
+/// <param name="Description">What the argument is, for a caller that lists the actions (an AI assistant through the MCP server).</param>
+/// <param name="JsonType">
+///     The JSON type the argument takes when it is not plainly its <paramref name="Type" /> ("array", "object"): such an argument is a
+///     string holding JSON text, and a caller that has JSON (the MCP server) may give the JSON itself.
+/// </param>
+public sealed record ActionParameter(string Name, Type Type, bool Required = true, object? Default = null, string? Description = null, string? JsonType = null);
 
 /// <summary>
 ///     A command that can be invoked by name, from a script, a Flow, an event handler or outside Silo (<c>silo.exe -action</c>,

@@ -61,6 +61,7 @@ public sealed class DrawioProfiles
     public const string Traceroute      = "traceroute";
     public const string CrawlMap        = "crawlmap";
     public const string TypeMap         = "typemap";
+    public const string Desktop         = "desktop";
 
     private static readonly string SettingsFile =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Silo", "drawio-profiles.json");
@@ -106,6 +107,17 @@ public sealed class DrawioProfiles
                                   ShowLibraries      = true,
                                   LockGeneratedCells = false,
                                   AllowDownloads     = true
+                              }));
+
+        Add(new DrawioProfile(Desktop,
+                              "The stand-alone draw.io window (silo /DRAW): the full editor with its Save button, exports and printing, still offline-only.",
+                              new DrawioOptions
+                              {
+                                  ShowLibraries      = true,
+                                  LockGeneratedCells = false,
+                                  HideSaveButton     = false,
+                                  AllowDownloads     = true,
+                                  AllowPopups        = true
                               }));
 
         Add(new DrawioProfile(Traceroute,

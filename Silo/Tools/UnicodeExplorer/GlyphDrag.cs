@@ -104,7 +104,10 @@ internal static class GlyphDrag
 
             if (GetIsHeader(child))
             {
-                if (point.Y <= box.Bottom) return new DropSpot(index, index); // on the header, or above it: the start of its group
+                // above the header (the rest of the previous group's last row, or the gap over the header): the end of the group before it;
+                // on the header: the start of its own group
+                if (point.Y < box.Top && index > 0) return new DropSpot(index, index - 1);
+                if (point.Y <= box.Bottom) return new DropSpot(index, index);
                 continue;
             }
 
@@ -121,22 +124,51 @@ internal static class GlyphDrag
     ///     Shows where a drop will land: an accent bar before the tile at <paramref name="index" />, or after the last tile for the end. Drawn in the
     ///     panel's adorner layer, so the tiles themselves are not touched; one marker per panel, until <see cref="Unmark" />.
     /// </summary>
-    public static void Mark(Panel panel, int index)
+    public static void Mark(Panel panel, int index) => Mark(panel, new DropSpot(index, index));
+
+    /// <summary>
+    ///     Shows where a drop at <paramref name="spot" /> lands. A drop that joins the item before the place (the end of a group, or the end of a row)
+    ///     shows the bar after that item; any other one before the item at the place (a tile rather than its group's header).
+    /// </summary>
+    public static void Mark(Panel panel, DropSpot spot)
     {
-        var visible = panel.Children.OfType<FrameworkElement>().ToList();
+        var visible = panel.Children.OfType<FrameworkElement>().Where(c => c.Visibility == Visibility.Visible).ToList();
         if (visible.Count == 0)
         {
             Unmark(panel);
             return;
         }
 
-        // the first child at or after the place (by item index: a folded group's tiles are not there); the end is after the last child
-        int found  = visible.FindIndex(c => (GetIndex(c) is var set and >= 0 ? set : visible.IndexOf(c)) >= index);
-        bool end   = found < 0;
-        var  tile  = visible[end ? visible.Count - 1 : found];
-        var  topLeft = tile.TranslatePoint(new Point(0, 0), panel);
-        double x   = end ? topLeft.X + tile.ActualWidth + tile.Margin.Right : topLeft.X - tile.Margin.Left;
-        var  line  = (new Point(x, topLeft.Y), new Point(x, topLeft.Y + tile.ActualHeight));
+        int IndexOf(FrameworkElement c) => GetIndex(c) is var set and >= 0 ? set : panel.Children.IndexOf(c);
+
+        FrameworkElement? tile  = null;
+        bool              after = false;
+        if (spot.GroupFrom >= 0 && spot.GroupFrom == spot.Index - 1)
+        {
+            tile  = visible.FirstOrDefault(c => !GetIsHeader(c) && IndexOf(c) == spot.GroupFrom);
+            after = tile is not null;
+        }
+
+        if (tile is null)
+        {
+            // the first child at or after the place (by item index: a folded group's tiles are not there); of a header and a tile with the same index, the tile
+            foreach (var c in visible)
+            {
+                int i = IndexOf(c);
+                if (i < spot.Index) continue;
+                if (tile is null || i < IndexOf(tile) || (i == IndexOf(tile) && GetIsHeader(tile) && !GetIsHeader(c))) tile = c;
+            }
+        }
+
+        if (tile is null)
+        {
+            tile  = visible.LastOrDefault(c => !GetIsHeader(c)) ?? visible[^1]; // the end: after the last tile
+            after = true;
+        }
+
+        var    topLeft = tile.TranslatePoint(new Point(0, 0), panel);
+        double x       = after ? topLeft.X + tile.ActualWidth + tile.Margin.Right : topLeft.X - tile.Margin.Left;
+        var    line    = (new Point(x, topLeft.Y), new Point(x, topLeft.Y + tile.ActualHeight));
 
         if (Marked.TryGetValue(panel, out var marker))
         {

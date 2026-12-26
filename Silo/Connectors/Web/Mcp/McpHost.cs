@@ -245,22 +245,26 @@ public static class McpServerCore
 {
     private static readonly string[] SupportedVersions = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = new()
+                                                         {
+                                                             WriteIndented = true, ReferenceHandler = global::System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles, MaxDepth = 32,
+                                                             Converters    = { new global::System.Text.Json.Serialization.JsonStringEnumConverter() }
+                                                         };
 
-    private static readonly (Tool Tool, Func<JsonObject?, Task<object>> Run)[] Tools =
+    private static readonly (Tool Tool, Func<JsonObject?, Task<object?>> Run)[] Tools =
     [
         (new Tool
          {
              Name        = "silo_list_silos",
              Description = "Lists the Silos that are open in Silo, and which one is active.",
              InputSchema = Schema()
-         }, _ => OnUi(ListSilos)),
+         }, async _ => await OnUi(ListSilos)),
         (new Tool
          {
              Name        = "silo_list_connections",
              Description = "Lists the connections (files, directories, web services, MCP servers...) of the open Silos, with their state.",
              InputSchema = Schema(("silo", "string", "The Silo's file name; every open Silo when left out."))
-         }, args => OnUi(() => ListConnections(args?["silo"]?.GetValue<string>()))),
+         }, async args => await OnUi(() => ListConnections(args?["silo"]?.GetValue<string>()))),
         (new Tool
          {
              Name        = "silo_browse",
@@ -268,7 +272,7 @@ public static class McpServerCore
              InputSchema = Schema(["connection"], ("connection", "string", "The connection's name, as silo_list_connections gives it."),
                                   ("silo", "string", "The Silo's file name; the active Silo when left out."),
                                   ("path", "array", "Node names from the connection's root down to the node to list.")),
-         }, args => OnUi(() => Browse(args)))
+         }, async args => await OnUi(() => Browse(args)))
     ];
 
     public static async Task<JsonObject?> HandleAsync(JsonObject message, CancellationToken cancel)
@@ -287,7 +291,7 @@ public static class McpServerCore
                 case "ping":
                     return Result(id, new JsonObject());
                 case "tools/list":
-                    return Result(id, JsonSerializer.SerializeToNode(new ListToolsResult { Tools = Tools.Select(t => t.Tool).ToList() })!);
+                    return Result(id, JsonSerializer.SerializeToNode(new ListToolsResult { Tools = AllTools().Select(t => t.Tool).ToList() })!);
                 case "tools/call":
                     return Result(id, await CallAsync(message["params"] as JsonObject));
                 default:
@@ -318,7 +322,7 @@ public static class McpServerCore
                          ProtocolVersion = requested is not null && SupportedVersions.Contains(requested) ? requested : SupportedVersions[0],
                          Capabilities    = new ServerCapabilities { Tools = new CapabilityWithListChanged { ListChanged = false } },
                          ServerInfo      = new ImplementationInfo { Name = "silo", Version = App.Version?.ToString() ?? "0" },
-                         Instructions    = "Silo is a desktop app that keeps connections to files, directories, web services and more in documents called Silos. These tools read what is open in it."
+                         Instructions    = Instructions
                      };
         return JsonSerializer.SerializeToNode(result)!;
     }
@@ -326,23 +330,155 @@ public static class McpServerCore
     private static async Task<JsonNode> CallAsync(JsonObject? parameters)
     {
         string name = parameters?["name"]?.GetValue<string>() ?? throw new ArgumentException("A tool name is required.");
-        var    tool = Tools.FirstOrDefault(t => t.Tool.Name == name);
+        var    tool = AllTools().FirstOrDefault(t => t.Tool.Name == name);
         if (tool.Run is null) return Content($"There is no tool called '{name}'.", true);
 
         try
         {
-            object value = await tool.Run(parameters["arguments"] as JsonObject);
-            return Content(value as string ?? JsonSerializer.Serialize(value, Json), false);
+            object? value = await tool.Run(parameters["arguments"] as JsonObject);
+            return Content(value as string ?? Serialize(value), false);
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return Content(ex.Message, true); // the assistant can read this and try again
+            var inner = ex is AggregateException { InnerException: { } i } ? i : ex;
+            Log.Debug(inner, "MCP tool {Tool} failed", name);
+            return Content(inner.Message, true); // the assistant can read this and try again
         }
     }
 
     private static JsonNode Content(string text, bool isError)
     {
         return JsonSerializer.SerializeToNode(new CallToolResult { Content = [new TextContent { Text = text }], IsError = isError })!;
+    }
+
+    // ---- the named actions, as tools ---------------------------------------------------------------
+
+    private const string Instructions =
+        """
+        Silo is a Windows desktop app that keeps connections (files, directories, databases, web services, MCP servers...) and items
+        (enums, syntaxes, tables, diagrams, notebooks, playgrounds, scripts, snippets, stored values) in documents called Silos.
+        These tools act on the Silo app that is running now, as the person sees it.
+
+        Start with silo_app_state (what is open, what is selected, what runs). Then:
+        - Contents: silo_item_list / silo_item_get for items; silo_explorer_tree (walk down with Key and Depth) and silo_explorer_node
+          for everything the Explorer shows, including what is inside connections; silo_browse for one connection's contents.
+        - Making things: silo_item_create (Kind=connection with Content=<path or URI> makes a connection; Kind=diagram takes draw.io XML),
+          silo_diagram_build for a diagram from boxes and connectors, silo_item_update / _rename / _delete.
+        - Connections: silo_connection_list, _connect, _disconnect, _refresh; silo_connector_foraddress says what an address would make.
+        - Doing things: silo_command_list / silo_command_run (menu and toolbar commands), silo_explorer_runcommand (a node's commands),
+          silo_job_list / silo_job_run (sync jobs), silo_task_list / silo_task_wait / silo_task_cancel (the Tasks pane).
+        - Files: silo_silo_save, silo_silo_saveas, silo_silo_close, silo_app_newsilo, silo_app_opensilo, silo_app_saveall, silo_app_exit.
+        Changes are made at once in the open Silo and show in the window; they are kept on disk when the Silo is saved.
+        Ask the person before closing Silos without saving, deleting items or exiting.
+        """;
+
+    /// <summary>The actions that only read: listed even when the person did not allow changes, and marked read-only for the assistant.</summary>
+    private static readonly HashSet<string> ReadOnlyActions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "App.State", "Silo.List", "Silo.Active", "Silo.IsDirty", "Item.Kinds", "Item.List", "Item.Get", "Command.List", "Tool.List",
+        "Explorer.Tree", "Explorer.Node", "Connection.List", "Connector.List", "Connector.ForAddress", "Task.List", "Task.Wait", "Job.List",
+        "ProjectMode.List", "ProjectMode.Get"
+    };
+
+    /// <summary>The actions that can lose something undoing in the window does not bring back, or whose effect cannot be known beforehand.</summary>
+    private static readonly HashSet<string> DestructiveActions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Item.Delete", "Item.Update", "Silo.Close", "Silo.Reload", "App.Exit", "App.OpenSilo", "Terminal.Run", "Command.Run", "Explorer.RunCommand", "Explorer.RunAction"
+    };
+
+    /// <summary>The three tools of old, then every registered action as a tool of its own (<c>Item.Create</c> is <c>silo_item_create</c>).</summary>
+    private static IEnumerable<(Tool Tool, Func<JsonObject?, Task<object?>> Run)> AllTools()
+    {
+        foreach (var tool in Tools) yield return tool;
+
+        if (App.Instance?.Actions is not { } registry) yield break;
+
+        foreach (var tool in ActionTools(registry, McpServerSettings.Load().AllowChanges)) yield return tool;
+    }
+
+    /// <summary>The registered actions of <paramref name="registry" /> as tools: only those that read unless <paramref name="changes" />.</summary>
+    public static IEnumerable<(Tool Tool, Func<JsonObject?, Task<object?>> Run)> ActionTools(Silo.Actions.ActionRegistry registry, bool changes)
+    {
+        foreach (var action in registry.Registered)
+        {
+            bool readOnly = ReadOnlyActions.Contains(action.Name);
+            if (!readOnly && !changes) continue;
+
+            var a = action;
+            yield return (new Tool
+                          {
+                              Name        = ToolName(a.Name),
+                              Description = $"{a.Description ?? a.Name}. (Silo action {a.Name})",
+                              InputSchema = SchemaOf(a),
+                              Annotations = new JsonObject
+                                            {
+                                                ["title"]           = a.Name,
+                                                ["readOnlyHint"]    = readOnly,
+                                                ["destructiveHint"] = !readOnly && DestructiveActions.Contains(a.Name),
+                                                ["openWorldHint"]   = false
+                                            }
+                          }, args => registry.InvokeExternalAsync(a.Name, ArgsOf(args)));
+        }
+    }
+
+    /// <summary>"Item.Create" as "silo_item_create": what MCP tool names may hold.</summary>
+    public static string ToolName(string action) => "silo_" + new string(action.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '_').ToArray());
+
+    private static JsonObject SchemaOf(Silo.Actions.ISiloAction action)
+    {
+        var props = new JsonObject();
+        foreach (var p in action.Parameters)
+        {
+            var schema = new JsonObject();
+            if (p.JsonType is { } json) schema["type"] = new JsonArray(json, "string"); // the JSON itself, or its text
+            else schema["type"] = JsonTypeOf(p.Type);
+            if (p.Description is { } d) schema["description"] = d;
+            if (p.Default is { } def && JsonSerializer.SerializeToNode(def) is { } node) schema["default"] = node;
+            props[p.Name] = schema;
+        }
+
+        var result   = new JsonObject { ["type"] = "object", ["properties"] = props };
+        var required = action.Parameters.Where(p => p.Required && p.Default is null).Select(p => (JsonNode?) p.Name).ToArray();
+        if (required.Length > 0) result["required"] = new JsonArray(required);
+        return result;
+    }
+
+    private static string JsonTypeOf(Type type)
+    {
+        var t = Nullable.GetUnderlyingType(type) ?? type;
+        if (t == typeof(bool)) return "boolean";
+        if (t == typeof(int) || t == typeof(long) || t == typeof(short) || t == typeof(byte)) return "integer";
+        if (t == typeof(double) || t == typeof(float) || t == typeof(decimal)) return "number";
+        return "string";
+    }
+
+    /// <summary>The tool's JSON arguments as the action's: strings, booleans and numbers as they are; arrays and objects as their JSON text.</summary>
+    private static Dictionary<string, object?> ArgsOf(JsonObject? args)
+    {
+        var result = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in args ?? [])
+            result[key] = value switch
+                          {
+                              null => null,
+                              JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>(),
+                              JsonValue v when v.GetValueKind() is JsonValueKind.True or JsonValueKind.False => v.GetValue<bool>(),
+                              JsonValue v when v.GetValueKind() == JsonValueKind.Number => v.TryGetValue(out long l) ? l : v.GetValue<double>(),
+                              _ => value.ToJsonString()
+                          };
+        return result;
+    }
+
+    private static string Serialize(object? value)
+    {
+        if (value is null) return "null";
+        try
+        {
+            return JsonSerializer.Serialize(value, Json);
+        }
+        catch (Exception ex) when (ex is NotSupportedException or JsonException or InvalidOperationException)
+        {
+            return value.ToString() ?? string.Empty;
+        }
     }
 
     // ---- the tools ---------------------------------------------------------------------------------
@@ -409,13 +545,13 @@ public static class McpServerCore
     }
 
     /// <summary>The Silos belong to the UI thread: the work is done there.</summary>
-    private static async Task<object> OnUi(Func<object> work)
+    private static async Task<object?> OnUi(Func<object> work)
     {
         var dispatcher = App.Instance?.Dispatcher ?? throw new InvalidOperationException("Silo is not running.");
         return await dispatcher.InvokeAsync(work);
     }
 
-    private static async Task<object> OnUi(Func<Task<object>> work)
+    private static async Task<object?> OnUi(Func<Task<object>> work)
     {
         var dispatcher = App.Instance?.Dispatcher ?? throw new InvalidOperationException("Silo is not running.");
         return await await dispatcher.InvokeAsync(work);

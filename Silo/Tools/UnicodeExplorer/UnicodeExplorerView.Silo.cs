@@ -28,6 +28,7 @@ public sealed partial class UnicodeExplorerView
         GlobalHotkeyService.Current.Start(); // also tells Stored where the active Silo is
         if (App.Instance is { } app) app.ActiveSiloChanged += OnActiveSiloChanged;
         LoadTray();
+        LoadCraft();
         LoadColors();
         LoadSettings();
     }
@@ -46,6 +47,7 @@ public sealed partial class UnicodeExplorerView
                                    LoadAlwaysOnTopChoice();
                                    ApplyAlwaysOnTop();
                                    LoadTray();
+                                   LoadCraft();
                                    LoadColors();
                                    LoadSettings();
                                });

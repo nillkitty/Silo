@@ -20,7 +20,16 @@ internal sealed class LabModelLibrary(ILabLibrary? inner, ILabModel model, ILabC
     public IReadOnlyList<LabLibrarySection> LibrarySections(string filter)
     {
         var sections = new List<LabLibrarySection>();
-        if (inner is not null) sections.AddRange(inner.LibrarySections(filter));
+        if (inner is not null)
+        {
+            // a ready-made entry of the Lab's own that is also a prefab is listed once, as the prefab
+            var prefabs = model.SubjectTypes.SelectMany(t => t.PrefabList.Select(p => p.Name).Concat(t.TemplateList.Select(x => x.Name))).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var section in inner.LibrarySections(filter))
+            {
+                var entries = section.Entries.Where(e => !e.IsTemplate || !prefabs.Contains(e.Name)).ToList();
+                if (entries.Count > 0 || section.Entries.Count == 0) sections.Add(section with { Entries = entries });
+            }
+        }
 
         foreach (var type in model.SubjectTypes)
         {
@@ -36,7 +45,7 @@ internal sealed class LabModelLibrary(ILabLibrary? inner, ILabModel model, ILabC
             Add(sections, $"Templates: add a {type.Name.ToLowerInvariant()}", type.IconKey, filter, type.TemplateList.Select(t => (t.Group, Entry(t.Name, "Template", t.Description, t.IconKey ?? type.IconKey, $"Double-click to add it {where}", () => creator.CreateAsync(null, type, null, t)))));
         }
 
-        return sections;
+        return sections.Select(section => section with { Entries = section.Entries.Select(e => e.Accent is null && model.IconAccent(e.IconKey) is { } accent ? e with { Accent = accent } : e).ToList() }).ToList();
     }
 
     private static LabLibraryEntry Entry(string name, string kind, string? detail, string? icon, string tip, Func<Task> run)
@@ -50,7 +59,7 @@ internal sealed class LabModelLibrary(ILabLibrary? inner, ILabModel model, ILabC
                           .OrderBy(e => e.Group ?? string.Empty, StringComparer.CurrentCultureIgnoreCase)
                           .Select(e => e.Group is null ? e.Entry : e.Entry with { Kind = e.Group })
                           .ToList();
-        if (list.Count > 0) sections.Add(new LabLibrarySection(title, icon, list, IsTemplate: true));
+        if (list.Count > 0) sections.Add(new LabLibrarySection(title, icon, list, IsTemplate: true, Tiles: true));
     }
 }
 

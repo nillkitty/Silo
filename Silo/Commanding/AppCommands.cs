@@ -181,10 +181,10 @@ public record AppExitCommand() : SiloCommand("E_xit", Enabler.Always)
         // Offers to save every Silo with unsaved changes; cancelling any of them keeps the app open.
         if (!await app.CloseAllSilosAsync())
         {
-            App.Status("Exit cancelled");
+            app.Dispatcher.Invoke(() => App.Status("Exit cancelled"));
             return;
         }
 
-        app.Shutdown(0);
+        app.Dispatcher.Invoke(() => app.Shutdown(0));
     }
 }

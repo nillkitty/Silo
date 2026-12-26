@@ -380,6 +380,9 @@ public abstract class LabSession<TValue> : ILabSession, ILabModel, ILabReporter,
 
     // ---- the model: subject types, parts, aspects, tools, commands and parameters (see ILabModel) ----------
 
+    /// <inheritdoc cref="ILabModel.IconAccent" />
+    public virtual System.Windows.Media.Brush? IconAccent(string? iconKey) => null;
+
     private IReadOnlyList<LabSubjectType>? _subjectTypes;
     private IReadOnlyList<LabPartType>?    _partTypes;
     private IReadOnlyList<LabPart>?        _parts;

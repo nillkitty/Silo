@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -18,7 +18,8 @@ namespace Silo.Unicode;
 ///     <para>
 ///         <b>Qualifiers</b> (<c>name:value</c>): <c>cat:Lu</c> (or <c>cat:L</c>), <c>block:arrows</c>, <c>script:latn</c>, <c>age:6.0</c> (also
 ///         <c>&gt;=</c>, <c>&lt;=</c>, <c>&gt;</c>, <c>&lt;</c>), <c>plane:1</c>, <c>bidi:AL</c>, <c>is:emoji</c>, <c>is:assigned</c>, <c>is:mirrored</c>,
-///         <c>is:combining</c>, <c>is:ascii</c>. A qualifier that names nothing that exists (<c>block:nonsense</c>) makes the result empty.
+///         <c>is:combining</c>, <c>is:ascii</c>, <c>related:U+2190</c> (the character and those whose names differ by a paired word, see
+///         <see cref="RelatedNames" />). A qualifier that names nothing that exists (<c>block:nonsense</c>) makes the result empty.
 ///     </para>
 /// </remarks>
 public sealed record UnicodeQuery
@@ -320,6 +321,16 @@ public sealed partial class UnicodeDatabase
                         return true;
                     case "bidi":
                         bidi.AddRange(value.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => s.ToUpperInvariant()));
+                        return true;
+                    case "related" or "rel":
+                        // the character and the ones related to it by name: related:U+2190 (or related:←)
+                        if (CodePoint.TryParse(value, out var of))
+                        {
+                            CodeRanges.Add((of.Value, of.Value));
+                            foreach (int cp in db2.FindRelated(of.Value)) CodeRanges.Add((cp, cp));
+                        }
+                        else Impossible = true;
+
                         return true;
                     case "is":
                         switch (value.ToLowerInvariant())

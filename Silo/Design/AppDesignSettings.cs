@@ -86,6 +86,38 @@ public sealed class AppDesignSettings : INotifyPropertyChanged
         }
     } = 24;
 
+    /// <summary>
+    ///     Leave out the Silo's counted folders that hold nothing -- "Notebooks (0)", "Keypairs (0)" and the like -- so the
+    ///     Explorer shows only what the Silo has. Their New commands stay on the Silo > New menu. Default: true.
+    /// </summary>
+    public bool HideEmptyCountedFolders
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            _save();
+            OnPropertyChanged();
+        }
+    } = true;
+
+    /// <summary>
+    ///     List an enum's values under it in the Explorer (View > Show Enum Members). Off, an enum is a leaf and its values are
+    ///     in its editor. Default: false.
+    /// </summary>
+    public bool ShowEnumMembers
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            _save();
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>The Explorer's view (see <c>ExplorerViewPresets</c>): "grouped" or "flat".</summary>
     public string ExplorerViewId
     {
@@ -111,6 +143,8 @@ public sealed class AppDesignSettings : INotifyPropertyChanged
                 if (snapshot.ExplorerIconSize is { } explorerIconSize) Instance.ExplorerIconSize = explorerIconSize;
                 if (snapshot.PickerIconSize is { } pickerIconSize) Instance.PickerIconSize = pickerIconSize;
                 if (snapshot.ExplorerViewId is { } viewId) Instance.ExplorerViewId = viewId;
+                if (snapshot.HideEmptyCountedFolders is { } hideEmpty) Instance.HideEmptyCountedFolders = hideEmpty;
+                if (snapshot.ShowEnumMembers is { } enumMembers) Instance.ShowEnumMembers = enumMembers;
             }
         }
         catch
@@ -124,7 +158,7 @@ public sealed class AppDesignSettings : INotifyPropertyChanged
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile)!);
-            File.WriteAllText(SettingsFile, JsonSerializer.Serialize(new Snapshot { IconSize = IconSize, ExplorerIconSize = ExplorerIconSize, PickerIconSize = PickerIconSize, ExplorerViewId = ExplorerViewId }));
+            File.WriteAllText(SettingsFile, JsonSerializer.Serialize(new Snapshot { IconSize = IconSize, ExplorerIconSize = ExplorerIconSize, PickerIconSize = PickerIconSize, ExplorerViewId = ExplorerViewId, HideEmptyCountedFolders = HideEmptyCountedFolders, ShowEnumMembers = ShowEnumMembers }));
         }
         catch
         {
@@ -146,5 +180,9 @@ public sealed class AppDesignSettings : INotifyPropertyChanged
         public double? PickerIconSize { get; set; }
 
         public string? ExplorerViewId { get; set; }
+
+        public bool? HideEmptyCountedFolders { get; set; }
+
+        public bool? ShowEnumMembers { get; set; }
     }
 }

@@ -138,6 +138,19 @@ internal sealed class PaletteService
         return palette;
     }
 
+    /// <summary>Makes a palette of ready-made pages (tabs), names it uniquely, keeps it and opens it.</summary>
+    public PaletteDefinition CreateWithPages(string? name, List<PalettePage> pages)
+    {
+        var palette = new PaletteDefinition { Name = PaletteRules.UniqueName(_palettes.Select(p => p.Name), name), Pages = pages };
+        PaletteRules.Normalize(palette);
+
+        _palettes.Add(palette);
+        Selected = palette;
+        Save();
+        Open(palette);
+        return palette;
+    }
+
     /// <summary>Adds collected characters to the page shown, each in the group the collection has it in (ones already on the page are left out); returns how many were added.</summary>
     public int AddCollected(PaletteDefinition palette, IEnumerable<CollectedCharacter> items)
     {
@@ -229,9 +242,19 @@ internal sealed class PaletteService
 
     public void Remove(PaletteDefinition palette, int codePoint)
     {
+        palette.Page().RemoveAll([codePoint]);
+        Touched(palette);
+    }
+
+    /// <summary>Asks for a character's label (empty: none); it shows under the tile when the palette shows labels.</summary>
+    public void Label(PaletteDefinition palette, int codePoint)
+    {
         var page = palette.Page();
-        page.CodePoints.Remove(codePoint);
-        page.Groups.Remove(codePoint);
+        string? text = PromptDialog.Ask("Label", $"A label for {new CodePoint(codePoint).Hex} (empty: none):", "OK", page.LabelOf(codePoint) ?? string.Empty);
+        if (text is null) return;
+
+        if (string.IsNullOrWhiteSpace(text)) page.Labels.Remove(codePoint);
+        else page.Labels[codePoint] = text.Trim();
         Touched(palette);
     }
 
@@ -280,6 +303,65 @@ internal sealed class PaletteService
         var page = palette.Page();
         foreach (int cp in page.CodePoints.Where(cp => page.GroupOf(cp) == name).ToList()) page.Groups.Remove(cp);
         page.Collapsed.Remove(name);
+        Touched(palette);
+    }
+
+    /// <summary>Whether a group (null: the characters in no group) can move that way among the page's groups.</summary>
+    public static bool CanMoveGroup(PaletteDefinition palette, string? group, GroupMove move)
+    {
+        var page = palette.Page();
+        return GlyphGroups.CanMove(page.CodePoints.Count, i => page.GroupOf(page.CodePoints[i]), group, move);
+    }
+
+    /// <summary>Moves a whole group (null: the characters in no group) before or after the page's other groups.</summary>
+    public void MoveGroup(PaletteDefinition palette, string? group, GroupMove move)
+    {
+        var page = palette.Page();
+        if (GlyphGroups.MoveGroup(page.CodePoints, group, move, page.GroupOf)) Touched(palette);
+    }
+
+    /// <summary>Deletes a group and its characters from the page shown (null: the characters in no group), after asking.</summary>
+    public void DeleteGroup(PaletteDefinition palette, string? group, Window? owner = null)
+    {
+        var page  = palette.Page();
+        var gone  = page.CodePoints.Where(cp => GlyphGroups.Clean(page.GroupOf(cp)) == GlyphGroups.Clean(group)).ToList();
+        if (gone.Count == 0) return;
+
+        string what = group is null ? "the characters in no group" : $"the group \"{group}\" and its characters";
+        var (button, _) = PromptDialog.Show("Delete group", $"Delete {what} ({gone.Count:N0}) from the page \"{page.Name}\"?", ["Delete", "Cancel"]);
+        if (button != 0) return;
+
+        page.RemoveAll(gone);
+        page.Collapsed.Remove(GlyphGroups.Clean(group) ?? string.Empty);
+        Touched(palette);
+    }
+
+    /// <summary>Moves a group (null: the characters in no group) from the page shown to another page of the palette; that page is then shown.</summary>
+    public void MoveGroupToPage(PaletteDefinition palette, string? group, int pageIndex)
+    {
+        if (pageIndex < 0 || pageIndex >= palette.Pages.Count || pageIndex == palette.CurrentPage) return;
+
+        if (PaletteRules.MoveGroupToPage(palette.Page(), palette.Pages[pageIndex], group) == 0) return;
+
+        palette.CurrentPage = pageIndex;
+        Touched(palette);
+    }
+
+    /// <summary>Moves a group to a new page, named after it (or as the person says).</summary>
+    public void MoveGroupToNewPage(PaletteDefinition palette, string? group, Window? owner = null)
+    {
+        string? name = PromptDialog.Ask("Move to new page", "What is the new page called?", "Move", group ?? "Page " + (palette.Pages.Count + 1));
+        if (name is null) return;
+
+        palette.Pages.Add(new PalettePage { Name = PaletteRules.UniqueName(palette.Pages.Select(p => p.Name), name, "Page") });
+        int index = palette.Pages.Count - 1;
+        if (PaletteRules.MoveGroupToPage(palette.Page(), palette.Pages[index], group) == 0)
+        {
+            palette.Pages.RemoveAt(index);
+            return;
+        }
+
+        palette.CurrentPage = index;
         Touched(palette);
     }
 

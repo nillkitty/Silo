@@ -69,7 +69,10 @@ public sealed partial class DrawioView
             [
                 new DrawioPaletteEntry("rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;", 140, 60, "Silo item", "Silo item"),
                 new DrawioPaletteEntry("shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#d5e8d4;strokeColor=#82b366;", 80, 90, "Data", "Data source"),
-                new DrawioPaletteEntry("text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;", 160, 30, "Note", "Note")
+                new DrawioPaletteEntry("text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;", 160, 30, "Note", "Note"),
+                // children in equal cells that wrap into rows (childLayout=siloGrid, see silo-plugin.js); arrow keys reorder them
+                new DrawioPaletteEntry("swimlane;startSize=26;html=1;whiteSpace=wrap;container=1;recursiveResize=0;childLayout=siloGrid;" +
+                                       "gridColumns=0;gridSpacing=10;gridPadding=10;gridFit=0;resizeParent=1;fillColor=none;", 280, 160, "Grid", "Grid container")
             ])
     ];
 

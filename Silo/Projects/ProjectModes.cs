@@ -12,7 +12,7 @@ public sealed class ProjectModeSettings
 
 /// <summary>
 ///     The project mode of the active Silo: read from the Silo (<c>settings.silo.projectMode</c>, shared by everyone who opens
-///     it), changed by <see cref="Choose" /> (View ▸ Project Mode, the dashboard, a new Silo's dialog), and put on the main window.
+///     it), changed by <see cref="Choose" /> (Silo ▸ Project Mode, the Silo node's right-click menu, the dashboard, a new Silo's dialog), and put on the main window.
 /// </summary>
 /// <remarks>
 ///     A Silo opened in its mode is not rearranged: the window it was saved with already looks the way the person left it. Only

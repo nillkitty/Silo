@@ -120,20 +120,20 @@ public sealed class PaperEditorWindow : Window
 
         page.Children.Add(new Border { Child = header, Height = lh * 2, BorderThickness = new Thickness(0, 0, 0, 1.5), BorderBrush = style.Brush(style.Motif.Ink), Margin = new Thickness(-style.MarginX, 0, -12, lh), Padding = new Thickness(style.MarginX, 0, 0, 0) });
         page.Children.Add(Line("4 + 3", style.Motif.Ink, style.CodeFont, NotebookStyle.CodeSize));
-        page.Children.Add(Line("7", style.Motif.Response, style.ResponseFont, style.ResponseSize));
+        page.Children.Add(Line("7", style.Motif.Response, style.ResponseFont, style.ResponseSize, style.ResponseWeight));
         page.Children.Add(new Border { Height = lh });
         page.Children.Add(Line("System.DateTime.Now", style.Motif.Ink, style.CodeFont, NotebookStyle.CodeSize));
-        page.Children.Add(Line(DateTime.Now.ToString("MMM dd yyyy hh:mm:ss tt"), style.Motif.Response, style.ResponseFont, style.ResponseSize));
+        page.Children.Add(Line(DateTime.Now.ToString("MMM dd yyyy hh:mm:ss tt"), style.Motif.Response, style.ResponseFont, style.ResponseSize, style.ResponseWeight));
         page.Children.Add(new Border { Height = lh });
         page.Children.Add(Line("parts.*", style.Motif.Ink, style.CodeFont, NotebookStyle.CodeSize));
-        var columns = Line("Kind     Name      Type", style.Motif.Muted, style.ResponseFont, style.ResponseSize);
+        var columns = Line("Kind     Name      Type", style.Motif.Muted, style.ResponseFont, style.ResponseSize, style.ResponseWeight);
         columns.TextDecorations = TextDecorations.Underline;
         page.Children.Add(columns);
-        page.Children.Add(Line("Property Count     int", style.Motif.Response, style.ResponseFont, style.ResponseSize));
-        page.Children.Add(Line("Method   Add       void", style.Motif.Response, style.ResponseFont, style.ResponseSize));
+        page.Children.Add(Line("Property Count     int", style.Motif.Response, style.ResponseFont, style.ResponseSize, style.ResponseWeight));
+        page.Children.Add(Line("Method   Add       void", style.Motif.Response, style.ResponseFont, style.ResponseSize, style.ResponseWeight));
         page.Children.Add(new Border { Height = lh });
         page.Children.Add(Line("int broken = \"text\";", style.Motif.Ink, style.CodeFont, NotebookStyle.CodeSize));
-        page.Children.Add(Line("error CS0029: Cannot implicitly convert type 'string' to 'int'", style.Motif.Error, style.ResponseFont, style.ResponseSize));
+        page.Children.Add(Line("error CS0029: Cannot implicitly convert type 'string' to 'int'", style.Motif.Error, style.ResponseFont, style.ResponseSize, style.ResponseWeight));
         page.Children.Add(new Border { Height = lh * 2 });
 
         _preview.Child = new PaperPanel(style) { Child = page };

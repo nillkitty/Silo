@@ -222,6 +222,7 @@ public static class ExplorerTree
                                                         DiagramActions
                                                            .Open(silo,
                                                                  id)),
+                                 new ExplorerAction("Open in _Window", () => DiagramActions.OpenInWindow(silo, id)),
                                  new
                                      ExplorerAction("_Rename...",
                                                     () =>
@@ -363,6 +364,9 @@ public static class ExplorerTree
         var folders = new List<ExplorerNode>();
         if (silo.Data is IEnumStore enums) folders.Add(BuildEnums(silo, enums));
         if (silo.Data is ISyntaxStore syntaxes) folders.Add(BuildSyntaxes(silo, syntaxes));
+
+        // an Enums or Syntaxes folder with nothing in it is left out, unless an author asked to see them (Types' New still makes one)
+        if (!AppDesignLevel.Instance.ShowEmptyContainers) folders.RemoveAll(f => f.Children.Count == 0);
         if (folders.Count == 0) return null;
 
         var types = new ExplorerNode("types", "Types", "Folder", "DataModel")
@@ -421,18 +425,18 @@ public static class ExplorerTree
                    {
                        Realm = Realm.Meta,
                        Stamp = DefinitionText.Stamp(e),
-                       Activate =
-                           () => DefinitionActions.EditEnum(silo, id),
+                       // the enum's editor (Definitions/EnumEditorView.cs), previewed on a click like any document; its values share the tab
+                       DocKey  = EnumEditorView.DocKey(id),
+                       Open    = () => new EnumEditorView(silo, id),
                        Details = () => EnumDetails(e),
                        Actions = () =>
                                  [
-                                     new ExplorerAction("_Edit...",
-                                                        () =>
-                                                            DefinitionActions
-                                                               .EditEnum(silo,
-                                                                         id)),
+                                     new ExplorerAction("_Edit",
+                                                        () => EnumEditorView.Open(silo, id)),
+                                     new ExplorerAction("Edit in _Dialog...",
+                                                        () => DefinitionActions.EditEnumInDialog(silo, id)),
                                      new
-                                         ExplorerAction("_Add value...",
+                                         ExplorerAction("_Add value",
                                                         () =>
                                                             DefinitionActions
                                                                .AddValue(silo,
@@ -446,7 +450,9 @@ public static class ExplorerTree
                                  ]
                    };
 
-        foreach (var v in e.Values) node.Children.Add(BuildEnumValue(silo, e, v));
+        // its values are listed under it only when asked for (View > Show Enum Members); they are always in its editor
+        if (AppDesignSettings.Instance.ShowEnumMembers)
+            foreach (var v in e.Values) node.Children.Add(BuildEnumValue(silo, e, v));
         return node;
     }
 
@@ -460,12 +466,9 @@ public static class ExplorerTree
                        v.Name  + "|" +
                        v.Value + "|" +
                        v.Description,
-                   Activate =
-                       () =>
-                           DefinitionActions
-                              .EditValue(silo,
-                                         enumId,
-                                         valueId),
+                   // the enum's editor, with this value's row selected
+                   DocKey = EnumEditorView.DocKey(enumId),
+                   Open   = () => new EnumEditorView(silo, enumId, valueId),
                    Details = () =>
                              [
                                  ("Label",
@@ -487,7 +490,7 @@ public static class ExplorerTree
                    Actions = () =>
                              [
                                  new
-                                     ExplorerAction("_Edit...",
+                                     ExplorerAction("_Edit",
                                                     () =>
                                                         DefinitionActions
                                                            .EditValue(silo,

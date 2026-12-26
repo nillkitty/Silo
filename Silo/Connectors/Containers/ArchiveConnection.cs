@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using Microsoft.Win32;
 using Serilog;
@@ -226,7 +226,8 @@ public sealed class ArchiveFile
 /// </summary>
 public class ArchiveItemModel : INodeProvider<ContainerEntry>, INodeDetails, INodeViewProvider, ICommandProvider, ICuttable, IPastable
 {
-    private const string Group = "Archive";
+    /// <summary>The heading of its commands in a menu: what the container is (a disk image, a mailbox...), not always "Archive".</summary>
+    private string Group => Archive.Format.DisplayName is { Length: > 0 } name ? name : "Archive";
 
     public ArchiveItemModel(ArchiveFile archive, ContainerEntry? entry)
     {

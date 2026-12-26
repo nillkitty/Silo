@@ -66,6 +66,12 @@ public sealed class ExplorerView : UserControl, IClipboardSurface
     /// <summary>The node selected in the tree now, or null.</summary>
     public ExplorerNode? SelectedNode => _tree.SelectedItem as ExplorerNode;
 
+    /// <summary>The tree's top nodes (for the named actions that walk the tree: <c>Explorer.Tree</c>).</summary>
+    public IReadOnlyList<ExplorerNode> Roots => _roots;
+
+    /// <summary>Opens the node as a double-click (or Enter) on it does.</summary>
+    public void OpenNode(ExplorerNode node) => NodeOpened?.Invoke(this, node);
+
     /// <summary>
     ///     Shows the node whose model is <paramref name="model" /> (the object a <see cref="Silo.ViewModel.SiloNode" /> was made
     ///     with): the tree is brought up to date, the nodes above it are expanded, and it is selected and scrolled into view.
@@ -123,6 +129,35 @@ public sealed class ExplorerView : UserControl, IClipboardSurface
 
     /// <summary>A node was double-clicked or Enter was pressed on it.</summary>
     public event EventHandler<ExplorerNode>? NodeOpened;
+
+    /// <summary>The tree was rebuilt: its nodes are new objects, so a view that shows one looks it up again (<see cref="FindNode" />).</summary>
+    public event EventHandler? Rebuilt;
+
+    /// <summary>The node of the tree now showing with this key, or null.</summary>
+    public ExplorerNode? FindNode(string key)
+    {
+        return _roots.SelectMany(r => r.Descendants()).FirstOrDefault(n => n.Key == key);
+    }
+
+    /// <summary>
+    ///     Selects the node with this key (as a click would: its view is previewed), unfolding the nodes above it and scrolling it into
+    ///     view. False when the tree has no such node.
+    /// </summary>
+    public bool SelectNode(string key)
+    {
+        if (FindNode(key) is not { } target) return false;
+
+        for (var parent = target.Parent; parent is not null; parent = parent.Parent) parent.IsExpanded = true;
+
+        _userChoseSelection = true;
+        target.IsSelected   = true;
+        Dispatcher.BeginInvoke(new Action(() =>
+                                          {
+                                              _tree.UpdateLayout();
+                                              ContainerOf(target)?.BringIntoView();
+                                          }), DispatcherPriority.Loaded);
+        return true;
+    }
 
     private static HierarchicalDataTemplate MakeTemplate()
     {
@@ -300,19 +335,10 @@ public sealed class ExplorerView : UserControl, IClipboardSurface
         foreach (var root in built)
         {
             root.LinkParents();
-            foreach (var n in root.Descendants())
-            {
-                var node = n;
-                node.Opener = pin =>
-                              {
-                                  if (pin) NodeOpened?.Invoke(this, node);
-                                  else NodeSelected?.Invoke(this, node);
-                              };
-                node.RebuildTree = () => Refresh(true);
-            }
+            foreach (var n in root.Descendants()) Wire(n);
         }
 
-        string signature = _view.Id + "\n" + string.Join("\n", built.SelectMany(r => r.Descendants()).Select(n => n.Key + "|" + n.Header + "|" + n.Stamp));
+        string signature = Signature(built);
         if (!force && signature == _signature) return;
         _signature = signature;
 
@@ -337,7 +363,10 @@ public sealed class ExplorerView : UserControl, IClipboardSurface
         }
 
         _builtViewId = _view.Id;
-        var selected = newSilo ? null : all.FirstOrDefault(n => n.IsSelected)?.Key;
+        // a "Loading..." entry is not a node: what was selected is the node it stood in for
+        var selectedNode = newSilo ? null : all.FirstOrDefault(n => n.IsSelected);
+        if (selectedNode is { Kind: "Placeholder", Parent: { } holder }) selectedNode = holder;
+        var selected = selectedNode?.Key;
         var restored = new List<NodeStateRecord>();
 
         _rebuilding = true;
@@ -353,7 +382,8 @@ public sealed class ExplorerView : UserControl, IClipboardSurface
                 var saved = _remembered.Take(n.Key);
                 if (saved is not null) restored.Add(saved);
 
-                n.IsExpanded = saved is not null ? saved.Expanded :
+                n.IsExpanded = newSilo && n.CollapseOnOpen ? false :
+                               saved is not null ? saved.Expanded :
                                newSilo ? n.ExpandByDefault : expanded.Contains(n.Key) || (n.ExpandByDefault && !before.Contains(n.Key));
                 n.IsSelected      =  n.Key == selected;
                 n.PropertyChanged += OnNodeChanged;
@@ -381,7 +411,68 @@ public sealed class ExplorerView : UserControl, IClipboardSurface
             SelectedNodeRefreshed?.Invoke(this, current);
         }
 
+        Rebuilt?.Invoke(this, EventArgs.Empty);
         if (restored.Count > 0) ShowRestored(restored, selected is not null);
+    }
+
+    /// <summary>What the tree shows, in one string: a rebuild that comes out the same leaves the tree on screen alone.</summary>
+    private string Signature(IEnumerable<ExplorerNode> roots)
+    {
+        return _view.Id + "\n" + string.Join("\n", roots.SelectMany(r => r.Descendants()).Select(n => n.Key + "|" + n.Header + "|" + n.Stamp));
+    }
+
+    /// <summary>Connects a node of the tree to the view: opening it, rebuilding the tree, and taking in children read on demand.</summary>
+    private void Wire(ExplorerNode node)
+    {
+        node.Opener = pin =>
+                      {
+                          if (pin) NodeOpened?.Invoke(this, node);
+                          else NodeSelected?.Invoke(this, node);
+                      };
+        node.RebuildTree     = () => Refresh(true);
+        node.ChildrenSpliced = OnChildrenSpliced;
+    }
+
+    /// <summary>
+    ///     A folder read on demand put its children under its node (see <c>ProvidedNodes.Splice</c>): they are wired up and given their
+    ///     remembered state here, and only that node changes on screen. In the grouped view the tree is then just what a rebuild would make,
+    ///     so the rebuild queued by the read finds nothing to do; another view arranges the nodes differently and is rebuilt.
+    /// </summary>
+    private void OnChildrenSpliced(ExplorerNode parent)
+    {
+        var top = parent;
+        while (top.Parent is not null) top = top.Parent;
+        if (!_roots.Contains(top)) return; // a tree that has since been replaced
+
+        var restored = new List<NodeStateRecord>();
+        _rebuilding = true;
+        try
+        {
+            foreach (var n in parent.Children.SelectMany(c => c.Descendants()))
+            {
+                Wire(n);
+                var saved = _remembered.Take(n.Key);
+                if (saved is not null) restored.Add(saved);
+                n.IsExpanded      =  saved?.Expanded ?? n.ExpandByDefault;
+                n.PropertyChanged += OnNodeChanged;
+            }
+        }
+        finally
+        {
+            _rebuilding = false;
+        }
+
+        // the "Loading..." entry that was selected went with the read: what is selected is the folder it was in
+        if (_tree.SelectedItem is ExplorerNode { Kind: "Placeholder" } || (_lastSelectedKey?.StartsWith(parent.Key + "/", StringComparison.Ordinal) == true && _tree.SelectedItem is null))
+        {
+            _lastSelectedKey = null;
+            parent.IsSelected = true;
+        }
+
+        if (ReferenceEquals(_view, ExplorerViewPresets.Grouped)) _signature = Signature(_roots);
+        else QueueRefresh();
+
+        if (restored.Count > 0) ShowRestored(restored, _tree.SelectedItem is not null);
     }
 
     // ---- remembering how the tree was left -----------------------------------------------------
@@ -532,6 +623,9 @@ public sealed class ExplorerView : UserControl, IClipboardSurface
     private void OnSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
         if (_rebuilding || e.NewValue is not ExplorerNode node) return;
+
+        // "Loading..." stands in for children still being read: it has no view, and is gone in a moment
+        if (node.Kind == "Placeholder") return;
 
         // a rebuild re-selects the same node later, when its container exists: that is not a new selection
         if (node.Key == _lastSelectedKey) return;
@@ -813,7 +907,7 @@ public sealed class ExplorerView : UserControl, IClipboardSurface
         foreach (var item in ExplorerNode.AllIconsMenuItems()) DesignMenu.EnsureItems(_tree).Add(item);
         // the right-click menu: the node's commands (see ContextCommands), then Cut / Copy / Paste when its model takes part
         ContextCommands.Attach(_tree,
-                               target => ReferenceEquals(target, _tree) ? [] : ClipboardCommands.MenuItems(_tree, GetClipboardContext()));
+                               target => ReferenceEquals(target, _tree) ? [] : ContextExtras(target));
 
         // dragging a node that can be copied moves it (Ctrl: duplicates it) into a container that accepts it; see Clipboarding/
         _tree.AllowDrop                  =  true;
@@ -846,6 +940,8 @@ public sealed class ExplorerView : UserControl, IClipboardSurface
                                                    {
                                                        if (e.PropertyName == nameof(AppDesignLevel.ShowEmptyContainers)) QueueRefresh();
                                                    };
+        // weak: the settings outlive any one Explorer
+        PropertyChangedEventManager.AddHandler(AppDesignSettings.Instance, (_, _) => QueueRefresh(), nameof(AppDesignSettings.ShowEnumMembers));
         TableEditors.Changed      += (_, _) => QueueRefresh();
         DiagramEvents.Changed     += (_, _) => QueueRefresh();
         DataBindingEvents.Changed += (_, _) => QueueRefresh();
@@ -861,6 +957,26 @@ public sealed class ExplorerView : UserControl, IClipboardSurface
     // ---- clipboard, and drag and drop ----------------------------------------------------------
 
     /// <summary>What Copy, Cut and Paste mean for the selected node (see <see cref="ClipboardFocus" />).</summary>
+    /// <summary>
+    ///     What the tree's right-click menu adds after the node's commands: Cut / Copy / Paste, and for the active Silo's own
+    ///     node, everything on the Silo menu.
+    /// </summary>
+    private IEnumerable<Control> ContextExtras(object target)
+    {
+        var list = new List<Control>(ClipboardCommands.MenuItems(_tree, GetClipboardContext()));
+        if (ContextCommands.Chain(target).OfType<ExplorerNode>().FirstOrDefault() is { Kind: "Silo" } node && App.Instance?.ActiveSilo is not null)
+        {
+            var silo = Silo.Ui.MenuBar.SiloMenuEntries(new MenuContext(Window.GetWindow(this) as MainWindow, node));
+            if (silo.Count > 0)
+            {
+                if (list.Count > 0) list.Add(new Separator());
+                list.AddRange(silo);
+            }
+        }
+
+        return list;
+    }
+
     public ClipboardContext GetClipboardContext()
     {
         return ContextFor(SelectedNode);

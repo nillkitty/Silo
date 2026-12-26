@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -29,12 +29,23 @@ public static class MarkdownView
 
     private static readonly FontFamily Mono = new("Cascadia Mono, Consolas, Courier New");
 
+    /// <summary>The attachments of the cell being drawn (<c>attachment:name</c> images find theirs here); set only while one is.</summary>
+    [ThreadStatic] private static IReadOnlyDictionary<string, CellAttachment>? _attachments;
+
     /// <summary>A read-only view of <paramref name="markdown" />, as tall as its text (no scroll bar of its own).</summary>
-    public static FrameworkElement Build(string markdown)
+    public static FrameworkElement Build(string markdown, IReadOnlyDictionary<string, CellAttachment>? attachments = null)
     {
         var document = new FlowDocument { PagePadding = new Thickness(0), FontFamily = SystemFonts.MessageFontFamily, FontSize = 13 };
         document.SetResourceReference(FlowDocument.ForegroundProperty, "Theme.Text");
-        foreach (var block in Render(Markdown.Parse(markdown, Pipeline))) document.Blocks.Add(block);
+        _attachments = attachments;
+        try
+        {
+            foreach (var block in Render(Markdown.Parse(markdown, Pipeline))) document.Blocks.Add(block);
+        }
+        finally
+        {
+            _attachments = null;
+        }
 
         var box = new RichTextBox
                   {
@@ -54,14 +65,14 @@ public static class MarkdownView
     ///     <paramref name="markdown" /> on a notebook's paper: in its ink and font, each line of text one line of the paper (a heading two),
     ///     blocks a line apart, so the text sits on the lines.
     /// </summary>
-    public static FrameworkElement Build(string markdown, NotebookStyle style)
+    public static FrameworkElement Build(string markdown, NotebookStyle style, IReadOnlyDictionary<string, CellAttachment>? attachments = null)
     {
-        var box = (RichTextBox)Build(markdown);
+        var box = (RichTextBox)Build(markdown, attachments);
         var ink = style.Brush(style.Motif.Ink);
         box.Foreground = ink;
         var document = box.Document;
         document.Foreground = ink;
-        document.FontFamily = SystemFonts.MessageFontFamily;
+        document.FontFamily = style.TextFont;
         document.FontSize   = NotebookStyle.CodeSize;
         double lh = style.LineHeight;
 
@@ -69,7 +80,8 @@ public static class MarkdownView
         {
             bool heading = paragraph.FontSize > NotebookStyle.CodeSize + 0.5;
             paragraph.LineHeight           = heading && paragraph.FontSize > lh * 0.85 ? lh * 2 : lh;
-            paragraph.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            // a line with an image is as tall as the image (LineSnap keeps what follows on the lines)
+            paragraph.LineStackingStrategy = HasImage(paragraph.Inlines) ? LineStackingStrategy.MaxHeight : LineStackingStrategy.BlockLineHeight;
             paragraph.Margin               = new Thickness(0);
             paragraph.Padding              = new Thickness(paragraph.Padding.Left, 0, paragraph.Padding.Right, 0);
             if (paragraph.Background is not null) paragraph.Background = style.Brush(Color.FromArgb(0x30, style.Motif.Ink.R, style.Motif.Ink.G, style.Motif.Ink.B));
@@ -250,7 +262,12 @@ public static class MarkdownView
                 return span;
 
             case LinkInline { IsImage: true } image:
-                return new Run("[" + (image.Title ?? image.Url) + "]");
+                return Image(image.Url) is { } source
+                           ? new InlineUIContainer(new Image { Source = source, Stretch = Stretch.Uniform, MaxWidth = source.IsDownloading ? double.PositiveInfinity : source.Width, MaxHeight = 480, ToolTip = image.Title })
+                             {
+                                 BaselineAlignment = BaselineAlignment.Bottom
+                             }
+                           : new Run("[" + (image.Title ?? image.Url) + "]");
 
             case LinkInline link:
                 var hyperlink = new Hyperlink();
@@ -281,6 +298,47 @@ public static class MarkdownView
             default:
                 return null;
         }
+    }
+
+    private static bool HasImage(InlineCollection inlines) =>
+        inlines.Any(i => i is InlineUIContainer || i is Span span && HasImage(span.Inlines));
+
+    /// <summary>The picture an image's URL names: a cell's attachment, a <c>data:</c> URL, a file or a web address; null for none that loads.</summary>
+    private static System.Windows.Media.Imaging.BitmapSource? Image(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+
+        try
+        {
+            if (url.StartsWith("attachment:", StringComparison.OrdinalIgnoreCase))
+                return _attachments?.TryGetValue(Uri.UnescapeDataString(url["attachment:".Length..]), out var attachment) == true ? Decode(attachment.Data) : null;
+
+            if (url.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && url.IndexOf(";base64,", StringComparison.OrdinalIgnoreCase) is var comma and > 0)
+                return Decode(Convert.FromBase64String(url[(comma + 8)..]));
+
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "file")) return null;
+            var bitmap = new System.Windows.Media.Imaging.BitmapImage();
+            bitmap.BeginInit();
+            bitmap.UriSource   = uri;
+            bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+            bitmap.EndInit();
+            return bitmap;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static System.Windows.Media.Imaging.BitmapSource Decode(byte[] data)
+    {
+        var bitmap = new System.Windows.Media.Imaging.BitmapImage();
+        bitmap.BeginInit();
+        bitmap.StreamSource = new System.IO.MemoryStream(data);
+        bitmap.CacheOption  = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+        bitmap.EndInit();
+        bitmap.Freeze();
+        return bitmap;
     }
 
     private static void Link(Hyperlink hyperlink, string? url)

@@ -258,7 +258,11 @@ public static class NotebookMarkdown
         {
             if (cell.Kind == CellKind.Markdown)
             {
-                text.AppendLine(cell.Source.TrimEnd()).AppendLine();
+                // pasted pictures travel inside the file, as data: URLs
+                string source = cell.Source.TrimEnd();
+                foreach (var (name, attachment) in cell.Attachments)
+                    source = source.Replace("(attachment:" + name + ")", $"(data:{attachment.Mime};base64,{Convert.ToBase64String(attachment.Data)})", StringComparison.Ordinal);
+                text.AppendLine(source).AppendLine();
                 continue;
             }
 

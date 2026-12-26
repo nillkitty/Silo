@@ -52,6 +52,16 @@ public static class DiagramActions
         tool.ShowDiagram(id);
     }
 
+    /// <summary>Opens a diagram of a Silo in its own draw.io window (see <see cref="Host.DrawioDesktopWindow" />); Save there writes it back into the Silo.</summary>
+    public static void OpenInWindow(OpenSilo? silo, int id)
+    {
+        if (StoreOf(silo, false) is null) return;
+        Host.DrawioDesktopWindow.ShowDiagram(silo!, id);
+    }
+
+    /// <summary>Opens a new, empty draw.io window that works on files, like the draw.io desktop app.</summary>
+    public static void NewWindow() => Host.DrawioDesktopWindow.ShowNew();
+
     /// <summary>Creates an empty diagram (asking for its name) and opens it.</summary>
     public static void New(OpenSilo? silo)
     {

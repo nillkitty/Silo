@@ -129,7 +129,21 @@ public sealed class NotebookKernel : IDisposable
         }
 
         void Warning(object? s, object o) => output(new CellOutput(OutputKind.Warning, OutputFormatter.Message(o)));
-        void Error(object? s, object o) => output(new CellOutput(OutputKind.Error, OutputFormatter.Message(o)));
+        // code that touched the window from this (non-UI) thread is run again on the UI thread, so its error is held back
+        var  ui          = System.Windows.Application.Current?.Dispatcher;
+        bool canRetry    = ui is not null; // once: a second failure is shown as it is
+        bool wrongThread = false;
+
+        void Error(object? s, object o)
+        {
+            if (canRetry && IsWrongThread(o))
+            {
+                wrongThread = true;
+                return;
+            }
+
+            output(new CellOutput(OutputKind.Error, OutputFormatter.Message(o)));
+        }
 
         void Value(object? s, object o)
         {
@@ -164,6 +178,31 @@ public sealed class NotebookKernel : IDisposable
                 }
 
                 result = await run;
+
+                if (wrongThread)
+                {
+                    // it reached for the window from the wrong thread: run it again where the window lives
+                    wrongThread = false;
+                    canRetry    = false;
+                    lock (values) values.Clear();
+                    output(new CellOutput(OutputKind.Warning, "The code touched the window from a background thread; it was run again on the UI thread."));
+                    result = await ui!.InvokeAsync(() => context.RunAsync(code)).Task.Unwrap();
+                }
+            }
+            catch (Exception ex) when (canRetry && IsWrongThread(ex))
+            {
+                canRetry = false;
+                lock (values) values.Clear();
+                output(new CellOutput(OutputKind.Warning, "The code touched the window from a background thread; it was run again on the UI thread."));
+                try
+                {
+                    result = await ui!.InvokeAsync(() => context.RunAsync(code)).Task.Unwrap();
+                }
+                catch (Exception again)
+                {
+                    output(new CellOutput(OutputKind.Error, OutputFormatter.Message(again)));
+                    return (false, clock.Elapsed);
+                }
             }
             catch (Exception ex)
             {
@@ -209,6 +248,29 @@ public sealed class NotebookKernel : IDisposable
             context.ObjectOutput -= Value;
         }
     }
+
+    /// <summary>
+    ///     Whether <paramref name="error" /> is WPF refusing a thread that is not the UI thread, however it was wrapped: "the calling
+    ///     thread cannot access this object because a different thread owns it" (a <see cref="System.Windows.Threading.Dispatcher" />
+    ///     access check), or "the calling thread must be STA" (a window or control made off the UI thread).
+    /// </summary>
+    internal static bool IsWrongThread(object? error)
+    {
+        for (var ex = error as Exception; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is AggregateException { InnerExceptions.Count: > 0 } many && many.InnerExceptions.Any(IsWrongThread)) return true;
+            if (ex is InvalidOperationException &&
+                (ex.TargetSite?.DeclaringType == typeof(System.Windows.Threading.Dispatcher) ||
+                 ex.StackTrace?.Contains("VerifyAccess", StringComparison.Ordinal) == true ||
+                 // "The calling thread must be STA": a WPF object (a window, a control) made off the UI thread
+                 (ex.TargetSite is ConstructorInfo { DeclaringType: { } made } && IsWpf(made.Assembly))))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsWpf(Assembly assembly) => assembly.GetName().Name is "PresentationCore" or "PresentationFramework" or "WindowsBase";
 
     /// <summary>The language's context: the one that has run, or a new one (given the <see cref="Globals" />).</summary>
     private IScriptContext ContextFor(NotebookLanguage language, IInProcScriptHost host)

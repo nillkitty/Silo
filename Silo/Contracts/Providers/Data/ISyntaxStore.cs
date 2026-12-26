@@ -42,9 +42,9 @@ public sealed record SyntaxRecord(
 }
 
 /// <summary>
-///     The syntaxes defined in a Silo (the <c>MvSyntax</c> table). A new Silo starts with the predefined ones (Timestamp,
-///     Guid, JObject ... see <c>SyntaxSeeds</c>); they are ordinary rows that can be changed or deleted, and
-///     <see cref="RestoreDefaults" /> brings back any that were deleted. Saving checks the definition
+///     The syntaxes defined in a Silo (the <c>MvSyntax</c> table). A new Silo starts with none; a predefined one (Timestamp,
+///     Guid, JObject ... see <c>SyntaxSeeds</c>) is copied in only when the person agrees as it is first used
+///     (<c>SyntaxOffer</c>), or by <see cref="RestoreDefaults" />. Copies are ordinary rows that can be changed or deleted. Saving checks the definition
 ///     (<c>SyntaxRules</c>) and throws <see cref="DefinitionException" /> when it is not acceptable. Every successful
 ///     change is a real change to the Silo: it raises <see cref="IDatabaseChanges.Changed" />.
 /// </summary>
@@ -65,6 +65,6 @@ public interface ISyntaxStore
     /// <summary>Deletes the syntax. Returns whether there was one.</summary>
     bool DeleteSyntax(int id);
 
-    /// <summary>Adds back every predefined syntax whose name (or alias) is not taken. Returns how many were added.</summary>
+    /// <summary>Copies in every predefined syntax whose name (or alias) is not taken. Returns how many were added.</summary>
     int RestoreDefaults();
 }

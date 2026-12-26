@@ -93,6 +93,7 @@ public class DrawioCanvasTool : ToolBase
         bar.Children.Add(MakeButton("Open file...", async () => await ImportAsync()));
         bar.Children.Add(MakeButton("Save as file...", async () => await ExportFileAsync()));
         bar.Children.Add(MakeButton("Save Silo", () => App.Instance?.ActiveSilo?.Commands.SaveSilo.Execute(null)));
+        bar.Children.Add(MakeButton("Open in window", async () => await PopOutAsync()));
         bar.Children.Add(_status);
 
         root.Children.Add(bar);
@@ -209,8 +210,17 @@ public class DrawioCanvasTool : ToolBase
             return;
         }
 
+        // saved elsewhere (a draw.io window on the same diagram): show that, unless this pane has an edit of its own pending
+        bool contentChanged = latest.Xml != _current.Xml && !_saveTimer.IsEnabled;
+
         _current    = latest;
         _view.Title = latest.Name;
+        if (contentChanged)
+        {
+            _ = OpenAsync(latest);
+            return;
+        }
+
         _loading    = true;
         try
         {
@@ -342,6 +352,25 @@ public class DrawioCanvasTool : ToolBase
     }
 
     // ---- toolbar actions -------------------------------------------------------------------------
+
+    /// <summary>
+    ///     Opens what the canvas shows in a draw.io window: the Silo's diagram (saved there first, and saved back by the
+    ///     window), or the unsaved scratch page as an untitled diagram.
+    /// </summary>
+    private async Task PopOutAsync()
+    {
+        if (_view is null) return;
+
+        await FlushAsync();
+        if (_current is not null && App.Instance?.ActiveSilo is { } silo && _store is not null)
+        {
+            DiagramActions.OpenInWindow(silo, _current.Id);
+            return;
+        }
+
+        await _view.GetXmlAsync();
+        DrawioDesktopWindow.ShowXml(_view.UserXml);
+    }
 
     private async Task NewAsync()
     {

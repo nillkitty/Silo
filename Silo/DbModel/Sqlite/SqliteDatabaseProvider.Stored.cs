@@ -52,16 +52,31 @@ public sealed partial class SqliteDatabaseProvider : IStoredStore
         return result;
     }
 
+    // a row with no owner is a shared one, whichever scope it was asked for under: until the person is one of the Silo's users, asking
+    // for the personal items reads the shared rows, and they are marked as what they are so that a list of both scopes can tell them apart
+    private static StoredScope ScopeOf(long? owner)
+    {
+        return owner is null ? StoredScope.Shared : StoredScope.Personal;
+    }
+
     public StoredRecord? GetStored(string key, StoredScope scope = StoredScope.Personal, StoredTier tier = StoredTier.Permanent)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        return ReadLocked(() => StoredRows.Get(_conn, null, StoredTable(tier), StoredOwner(scope), scope, key));
+        return ReadLocked(() =>
+                          {
+                              long? owner = StoredOwner(scope);
+                              return StoredRows.Get(_conn, null, StoredTable(tier), owner, ScopeOf(owner), key);
+                          });
     }
 
     public IReadOnlyList<StoredRecord> ListStored(string?    keyPrefix = null, StoredScope scope = StoredScope.Personal,
                                                   StoredTier tier      = StoredTier.Permanent)
     {
-        return ReadLocked(() => StoredRows.List(_conn, null, StoredTable(tier), StoredOwner(scope), scope, keyPrefix));
+        return ReadLocked(() =>
+                          {
+                              long? owner = StoredOwner(scope);
+                              return StoredRows.List(_conn, null, StoredTable(tier), owner, ScopeOf(owner), keyPrefix);
+                          });
     }
 
     public StoredRecord SetStored(string     key, string typeName, string format, string data, StoredScope scope = StoredScope.Personal,

@@ -1,4 +1,4 @@
-using Serilog;
+﻿using Serilog;
 using Silo.Commanding;
 using Silo.Hotkeys;
 using Silo.Providers.Data;
@@ -40,7 +40,7 @@ public sealed class UnicodeLab : LabBase<string>
 }
 
 /// <summary>
-///     One Unicode Lab window. The browser (search and results) is the main view; the details, the collection and the generators are panes the
+///     One Unicode Lab window. The browser (search and results) is the main view; the details, the collection, the generators and crafting are panes the
 ///     window docks, floats and remembers like any other; the Library lists what was saved in the Silo (characters, strings, hotkeys).
 /// </summary>
 public sealed class UnicodeLabSession : LabSession<string>, ILabLive
@@ -57,7 +57,8 @@ public sealed class UnicodeLabSession : LabSession<string>, ILabLive
         [
             new UnicodePane(UnicodeExplorerView.DetailsPaneKey, "Details", "Analysis", LabDock.Right, 0, LabPaneKind.Other, () => _view.DetailsView),
             new UnicodePane(UnicodeExplorerView.CollectionPaneKey, "Collection", "Layers", LabDock.Bottom, 0, LabPaneKind.Entity, () => _view.CollectionView),
-            new UnicodePane(UnicodeExplorerView.GeneratePaneKey, "Generators", "Flask", LabDock.Bottom, 1, LabPaneKind.Other, () => _view.GenerateView)
+            new UnicodePane(UnicodeExplorerView.GeneratePaneKey, "Generators", "Flask", LabDock.Bottom, 1, LabPaneKind.Other, () => _view.GenerateView),
+            new UnicodePane(UnicodeExplorerView.CraftPaneKey, "Crafting", "Link", LabDock.Bottom, 2, LabPaneKind.Other, () => _view.CraftView)
         ];
         _menus = UnicodeLabMenus.For(_view);
 

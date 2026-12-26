@@ -127,10 +127,10 @@ public sealed partial class UnicodeExplorerView
                           "Type words from a character's name, tags or HTML entity: every word has to match (green circle). Put a phrase in quotes to match it as written.\n\n" +
                           "A character (\U0001F7E2, é) or a code point (U+1F7E2, 0x1F7E2, \\u{1F7E2}, &#128994;) finds that character; U+1F600-1F64F a range.\n\n" +
                           "Qualifiers can be typed in the box or chosen in the Category, Blocks, Script and Glyph Filter menus: cat:Lu (or cat:L), block:arrows, script:latn, age:6.0 (also >=, <=, >, <), plane:1, bidi:AL, " +
-                          "is:emoji, is:assigned, is:mirrored, is:combining, is:ascii.\n\n" +
+                          "is:emoji, is:assigned, is:mirrored, is:combining, is:ascii, related:U+2190 (the character and those whose names differ by a paired word: LEFTWARDS / RIGHTWARDS, CAPITAL / SMALL, BLACK / WHITE…).\n\n" +
                           "The big ideograph blocks (Chinese, Japanese and Korean characters, Hangul syllables, Yi, Tangut, Nushu, Khitan) are switched off so they do not bury everything else. Blocks > Manage Blocks… switches them on; choosing one of them from the Blocks or Script menu, or typing one of its characters or code points, shows it anyway.\n\n" +
                           "Edit > Look up Text lists the characters of whatever you paste (what is this strange character in my text?).\n\n" +
-                          "In the grid: click to inspect, Ctrl+click to select several, Shift+click to select a span, double-click or Enter to add to the collection, arrows to move (Shift+arrows extend the selection), Ctrl+A selects all, Ctrl+C copies. The list scrolls through every result; the strip beside the scroll bar is a map of the whole list by block, and shows where you are.",
+                          "In the grid: click to inspect, Ctrl+click to select several, Shift+click to select a span, double-click or Enter to add to the collection, arrows to move (Shift+arrows extend the selection), Ctrl+A selects all, Ctrl+C copies, Ctrl+G goes to a code point, Ctrl+Plus and Ctrl+Minus zoom (Ctrl+0: the usual size). The list scrolls through every result; the strip beside the scroll bar is a map of the whole list by block, and shows where you are.",
                           ["OK"]);
     }
 
@@ -376,6 +376,28 @@ public sealed partial class UnicodeExplorerView
         ShowCodePoint(cp);
     }
 
+    /// <summary>Lists the characters related to one by name (<c>related:</c> in the search box: LEFTWARDS ARROW finds the other arrows' directions).</summary>
+    private void FindRelated(CodePoint cp)
+    {
+        if (_db is null) return;
+
+        int found = _db.FindRelated(cp.Value).Count;
+        if (found == 0)
+        {
+            Say($"Nothing is related to {cp.Hex} by name: its name has no paired word (LEFT / RIGHT, CAPITAL / SMALL, BLACK / WHITE…), or no other character has the pair.");
+            return;
+        }
+
+        _selectAfterSearch = cp.Value;
+        _suspendSearch     = true;
+        _filter.Reset();
+        _filter.Kind       = _settings.Kind;
+        _suspendSearch     = false;
+        UpdateFilterNote();
+        SearchFor("related:" + cp.Hex);
+        Say($"{found:N0} character{(found == 1 ? " is" : "s are")} related to {cp.Hex} by name.");
+    }
+
     /// <summary>Shows the character in the full list, whatever the filters were.</summary>
     private void ShowCodePoint(CodePoint cp)
     {
@@ -593,6 +615,14 @@ public sealed partial class UnicodeExplorerView
         menu.Items.Add(UiKit.Item("Select all", SelectAllResults, gesture: "Ctrl+A"));
         menu.Items.Add(UiKit.Rule());
         menu.Items.Add(ColorMenu(() => SelectedCodePoints()));
+        menu.Items.Add(UiKit.Rule());
+        menu.Items.Add(UiKit.Item($"Go to {c.CodePoint.Hex} in the Full List", () => ShowCodePoint(c.CodePoint), gesture: "Ctrl+G",
+                                  tip: "Clear the search and filters and show this character among its neighbours"));
+        menu.Items.Add(UiKit.Item("Go to Code Point…", GoToCodePoint, tip: "Show a code point or character in the full list"));
+        menu.Items.Add(UiKit.Item("Find Related", () => FindRelated(c.CodePoint),
+                                  tip: "Characters whose names differ only by a paired word: LEFTWARDS / RIGHTWARDS, CAPITAL / SMALL, BLACK / WHITE, UPPER / LOWER…"));
+        menu.Items.Add(UiKit.Item("Send to Crafting", () => CraftInsert(SelectedCodePoints().Select(v => new CodePoint(v))),
+                                  tip: "Add the selected characters to the sequence in the Crafting pane"));
         menu.Items.Add(UiKit.Rule());
         if (c.Block is { } block) menu.Items.Add(UiKit.Item($"Show the whole block: {block.Name}", () => SearchFor("block:\"" + block.Name + "\"")));
         menu.Items.Add(UiKit.Item($"Show everything in {c.CategoryName}", () => SearchFor("cat:" + c.Category)));

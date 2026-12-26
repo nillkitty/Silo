@@ -12,7 +12,8 @@ namespace Silo.Tools.UnicodeExplorer;
 
 public sealed partial class UnicodeExplorerView
 {
-    private const string TrayKey = "unicodeexplorer:tray";
+    private const string TrayKey      = "unicodeexplorer:tray"; // the collection before it had pages: read once, then kept as its first page
+    private const string TrayPagesKey = "unicodeexplorer:traypages";
 
     /// <summary>The most characters the collection holds; every one is drawn, so it has to stay reasonable.</summary>
     private const int TrayLimit = 5000;
@@ -37,10 +38,24 @@ public sealed partial class UnicodeExplorerView
     /// <summary>Makes the results grid's cells larger or smaller (null: the usual size).</summary>
     private void SetGlyphSize(double? size) => _view.CellSize = size ?? ResultsView.GridCell;
 
-    private readonly List<CollectedCharacter> _tray    = [];
+    private CollectionBook _trayBook = CollectionPages.NewBook();
+
+    /// <summary>The characters of the collection page shown: everything that acts on "the collection" acts on this page.</summary>
+    private List<CollectedCharacter> _tray => _trayBook.Page().Items;
+
+    /// <summary>The groups shown folded on the page shown, this session ("" is the characters in no group).</summary>
+    private HashSet<string> _trayFolded => FoldedOf(_trayBook.Page());
+
+    private HashSet<string> FoldedOf(CollectionPage page)
+    {
+        if (!_foldedByPage.TryGetValue(page, out var set)) _foldedByPage[page] = set = [];
+        return set;
+    }
+
+    private readonly Dictionary<CollectionPage, HashSet<string>> _foldedByPage = [];
+    private readonly WrapPanel                _trayTabs  = new() { Margin = new Thickness(0, 0, 0, 2) };
     private readonly HashSet<int>             _traySel = [];
     private readonly Dictionary<int, Border>  _trayCells = []; // by index in the collection: a folded group's characters have no cell
-    private readonly HashSet<string>          _trayFolded = []; // the groups shown folded, this session ("" is the characters in no group)
     private readonly WrapPanel                _trayPanel = new() { Margin = new Thickness(2) };
     private readonly ScrollViewer             _trayScroll = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = true };
     private readonly TextBlock                _trayTitle = UiKit.Text("Collection", weight: FontWeights.SemiBold);
@@ -69,6 +84,9 @@ public sealed partial class UnicodeExplorerView
         bar.Children.Add(UiKit.Btn("Clear", ClearTray, "Remove all of them"));
         DockPanel.SetDock(bar, Dock.Top);
         root.Children.Add(bar);
+
+        DockPanel.SetDock(_trayTabs, Dock.Top);
+        root.Children.Add(_trayTabs);
 
         var frame = new Border { BorderThickness = new Thickness(1) };
         frame.SetResourceReference(Border.BorderBrushProperty, "Theme.Border");
@@ -108,6 +126,8 @@ public sealed partial class UnicodeExplorerView
                                               _trayScroll.ContextMenu!.Items.Clear();
                                               _trayScroll.ContextMenu.Items.Add(UiKit.Item("Paste text", PasteIntoTray));
                                               _trayScroll.ContextMenu.Items.Add(UiKit.Item("Open…", OpenIntoTray));
+                                              _trayScroll.ContextMenu.Items.Add(UiKit.Rule());
+                                              _trayScroll.ContextMenu.Items.Add(UiKit.Item("New Page", () => NewTrayPage(null)));
                                           };
         RefreshTray();
         return root;
@@ -345,9 +365,11 @@ public sealed partial class UnicodeExplorerView
         }
 
         PaintTray();
+        RefreshTrayTabs();
         _trayHint.Visibility = _tray.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _trayScroll.Visibility = _tray.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        _trayTitle.Text = _tray.Count == 0 ? "Collection" : $"Collection ({_tray.Count:N0})";
+        int total = _trayBook.Pages.Sum(p => p.Items.Count);
+        _trayTitle.Text = total == 0 ? "Collection" : $"Collection ({total:N0})";
     }
 
     private void AddTrayCell(int i)
@@ -496,6 +518,12 @@ public sealed partial class UnicodeExplorerView
             yield return UiKit.Rule();
         }
 
+        yield return UiKit.Item("Move First", () => MoveTrayGroup(group, GroupMove.First), CanMoveTrayGroup(group, GroupMove.First), "Put this group before all the others");
+        yield return UiKit.Item("Move Up", () => MoveTrayGroup(group, GroupMove.Up), CanMoveTrayGroup(group, GroupMove.Up), "Swap this group with the one before it");
+        yield return UiKit.Item("Move Down", () => MoveTrayGroup(group, GroupMove.Down), CanMoveTrayGroup(group, GroupMove.Down), "Swap this group with the one after it");
+        yield return UiKit.Item("Move Last", () => MoveTrayGroup(group, GroupMove.Last), CanMoveTrayGroup(group, GroupMove.Last), "Put this group after all the others");
+        yield return UiKit.Rule();
+
         yield return UiKit.Item("Create Palette from This Group…", () => CreatePaletteFrom(CharactersOfGroup(group), false, group ?? "Palette"),
                                 tip: "A palette window with this group's characters");
         yield return AddToPaletteItem(() => CharactersOfGroup(group), "Add This Group to Palette", group ?? "Palette");
@@ -503,6 +531,24 @@ public sealed partial class UnicodeExplorerView
 
         yield return UiKit.Item("Fold All Groups", () => SetAllTrayGroupsFolded(true));
         yield return UiKit.Item("Unfold All Groups", () => SetAllTrayGroupsFolded(false));
+    }
+
+    private bool CanMoveTrayGroup(string? group, GroupMove move) => GlyphGroups.CanMove(_tray.Count, i => _tray[i].Group, group, move);
+
+    /// <summary>Moves a whole group among the others (null: the characters in no group); its characters end up selected.</summary>
+    private void MoveTrayGroup(string? group, GroupMove move)
+    {
+        if (!GlyphGroups.MoveGroup(_tray, group, move, c => c.Group)) return;
+
+        _traySel.Clear();
+        for (int i = 0; i < _tray.Count; i++)
+            if (TrayGroupOf(i) == GlyphGroups.Clean(group))
+                _traySel.Add(i);
+
+        _trayAnchor = _traySel.Count > 0 ? _traySel.Min() : -1;
+        RefreshTray();
+        if (_trayAnchor >= 0 && _trayCells.TryGetValue(_trayAnchor, out var cell)) cell.BringIntoView();
+        SaveTray();
     }
 
     /// <summary>Takes a group's characters out of it, without asking for a name.</summary>
@@ -583,6 +629,15 @@ public sealed partial class UnicodeExplorerView
         menu.Items.Clear();
         bool one = _traySel.Count == 1;
         menu.Items.Add(UiKit.Item("Copy character" + (_traySel.Count > 1 ? "s" : string.Empty), () => CopyTray(CollectionFormat.Text, "characters"), gesture: "Ctrl+C"));
+        if (_traySel.Count > 0 && _traySel.Min() < _tray.Count)
+        {
+            var first = _tray[_traySel.Min()].CodePoint;
+            menu.Items.Add(UiKit.Item($"Go to {first.Hex} in the Browser", () => ShowCodePoint(first), gesture: "Ctrl+G", tip: "Show this character in the full list of the browser"));
+            menu.Items.Add(UiKit.Item("Find Related", () => FindRelated(first), tip: "Characters whose names differ only by a paired word: LEFTWARDS / RIGHTWARDS, CAPITAL / SMALL, BLACK / WHITE, UPPER / LOWER…"));
+            menu.Items.Add(UiKit.Item("Send to Crafting", () => CraftInsert(TrayTarget().Select(c => c.CodePoint)), tip: "Add the selected characters to the sequence in the Crafting pane"));
+        }
+
+        menu.Items.Add(UiKit.Rule());
         menu.Items.Add(UiKit.Item("Label…", LabelSelected, one, "Your own name for this character (kept with the collection, saved in files, used as the constant name suggestion); OK with the box empty takes the label away"));
         menu.Items.Add(UiKit.Item("Clear Label", ClearSelectedLabels, _traySel.Any(i => i < _tray.Count && !string.IsNullOrEmpty(_tray[i].Label)), "Take the label off the selected characters"));
         menu.Items.Add(UiKit.Rule());
@@ -590,6 +645,7 @@ public sealed partial class UnicodeExplorerView
         menu.Items.Add(UiKit.Item("Move right", () => MoveSelected(1), gesture: "Alt+Right"));
         menu.Items.Add(ColorMenu(() => TrayTarget().Select(c => c.CodePoint.Value).ToArray()));
         menu.Items.Add(TrayGroupItems());
+        menu.Items.Add(MoveToPageItems());
         menu.Items.Add(AddToPaletteItem(() => TrayTarget(), "Add to Palette"));
         menu.Items.Add(UiKit.Rule());
         menu.Items.Add(UiKit.Item("Sort by code point", SortTray, tip: "Orders the characters inside each group; the groups stay where they are"));
@@ -623,6 +679,19 @@ public sealed partial class UnicodeExplorerView
             case Key.V when mods == ModifierKeys.Control:
                 PasteIntoTray();
                 break;
+            case Key.PageUp when mods == ModifierKeys.Control:
+                ShowTrayPage(_trayBook.Current - 1);
+                break;
+            case Key.PageDown when mods == ModifierKeys.Control:
+                ShowTrayPage(_trayBook.Current + 1);
+                break;
+            case Key.G when mods == ModifierKeys.Control:
+                if (_traySel.Count > 0 && _traySel.Min() < _tray.Count) ShowCodePoint(_tray[_traySel.Min()].CodePoint);
+                else GoToCodePoint();
+                break;
+            case var _ when ZoomStep(e.Key, mods) is { } step:
+                SetTraySize(step == 0 ? null : TrayCell + step * Math.Max(4, Math.Round(TrayCell * 0.12)));
+                break;
             case Key.Left when mods == ModifierKeys.Alt:
                 MoveSelected(-1);
                 break;
@@ -640,6 +709,20 @@ public sealed partial class UnicodeExplorerView
         }
 
         e.Handled = true;
+    }
+
+    /// <summary>Ctrl and + or - (either keyboard's) zoom in or out, Ctrl+0 back to the usual size: +1, -1 or 0; null for any other key.</summary>
+    private static int? ZoomStep(Key key, ModifierKeys mods)
+    {
+        if (mods != ModifierKeys.Control) return null;
+
+        return key switch
+               {
+                   Key.OemPlus or Key.Add       => 1,
+                   Key.OemMinus or Key.Subtract => -1,
+                   Key.D0 or Key.NumPad0        => 0,
+                   _                            => null
+               };
     }
 
     // ---- drag and drop ------------------------------------------------------------------------------------------
@@ -665,7 +748,7 @@ public sealed partial class UnicodeExplorerView
         else
         {
             e.Effects = ReferenceEquals(payload.Source, _tray) ? DragDropEffects.Move : DragDropEffects.Copy;
-            GlyphDrag.Mark(_trayPanel, GlyphDrag.DropIndex(_trayPanel, e.GetPosition(_trayPanel), _tray.Count));
+            GlyphDrag.Mark(_trayPanel, GlyphDrag.Spot(_trayPanel, e.GetPosition(_trayPanel), _tray.Count));
         }
 
         e.Handled = true;
@@ -818,9 +901,12 @@ public sealed partial class UnicodeExplorerView
         bool replace = false;
         if (_tray.Count > 0)
         {
-            var (button, _) = PromptDialog.Show("Open a character collection", $"The file has {items.Count:N0} character{(items.Count == 1 ? "" : "s")}. Add them to the collection, or replace it?", ["Add", "Replace", "Cancel"]);
-            if (button is < 0 or 2) return;
+            var (button, _) = PromptDialog.Show("Open a character collection",
+                                                $"The file has {items.Count:N0} character{(items.Count == 1 ? "" : "s")}. Add them to this page, replace it, or put them on a page of their own?",
+                                                ["Add", "Replace", "New Page", "Cancel"]);
+            if (button is < 0 or 3) return;
             replace = button == 1;
+            if (button == 2) NewTrayPage(Path.GetFileNameWithoutExtension(dialog.FileName));
         }
 
         if (replace)
@@ -839,17 +925,21 @@ public sealed partial class UnicodeExplorerView
 
     // ---- keeping it ----------------------------------------------------------------------------------------------
 
-    /// <summary>Writes the collection to the Silo so it is still there next time; silently skipped when no Silo is open.</summary>
+    /// <summary>Writes the collection (every page) to the Silo so it is still there next time; silently skipped when no Silo is open.</summary>
     private void SaveTray()
     {
         if (_trayLoading) return;
         try
         {
-            var stored = Stored.At<CollectedCharacter[]>(TrayKey);
+            var stored = Stored.At<CollectionBook>(TrayPagesKey);
             if (!stored.IsAvailable) return;
 
-            if (_tray.Count == 0) stored.Delete();
-            else stored.Set(_tray.ToArray());
+            if (_trayBook.Pages.Count == 1 && _tray.Count == 0) stored.Delete();
+            else stored.Set(_trayBook);
+
+            // the collection is kept with its pages now; the old single list would only be read again
+            var legacy = Stored.At<CollectedCharacter[]>(TrayKey);
+            if (legacy.IsAvailable && legacy.Get() is not null) legacy.Delete();
         }
         catch (Exception ex)
         {
@@ -864,11 +954,8 @@ public sealed partial class UnicodeExplorerView
         try
         {
             _traySel.Clear();
-            if (Stored.At<CollectedCharacter[]>(TrayKey).Get() is { } saved)
-            {
-                _tray.Clear();
-                _tray.AddRange(saved.Take(TrayLimit));
-            }
+            if (Stored.At<CollectionBook>(TrayPagesKey).Get() is { } book) _trayBook = CollectionPages.Normalize(book);
+            else if (Stored.At<CollectedCharacter[]>(TrayKey).Get() is { } saved) _trayBook = CollectionPages.FromLegacy(saved.Take(TrayLimit));
             else keep = true; // this Silo has none yet: what was collected goes with the person into it
         }
         catch (Exception)
@@ -880,7 +967,9 @@ public sealed partial class UnicodeExplorerView
             _trayLoading = false;
         }
 
+        _foldedByPage.Clear();
+        _trayAnchor = -1;
         RefreshTray();
-        if (keep && _tray.Count > 0) SaveTray();
+        if (keep && _trayBook.Pages.Any(p => p.Items.Count > 0)) SaveTray();
     }
 }

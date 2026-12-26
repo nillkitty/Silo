@@ -88,4 +88,43 @@ public class McpTests
         var names = reply!["result"]!["tools"]!.AsArray().Select(t => t!["name"]!.GetValue<string>()).ToList();
         Assert.That(names, Does.Contain("silo_list_silos").And.Contain("silo_browse"));
     }
+
+    [Test]
+    public void Every_registered_action_is_a_tool_with_a_valid_unique_name()
+    {
+        var registry = new Silo.Actions.ActionRegistry();
+        Silo.Scripting.SiloApiActions.Register(registry);
+        Silo.Scripting.AgentActions.Register(registry);
+
+        var tools = McpServerCore.ActionTools(registry, true).Select(t => t.Tool).ToList();
+        var names = tools.Select(t => t.Name).ToList();
+
+        Assert.That(names, Is.Unique);
+        Assert.That(names, Is.All.Matches("^[a-z0-9_]{1,64}$"));
+        Assert.That(names, Does.Contain("silo_item_create").And.Contain("silo_diagram_build").And.Contain("silo_app_state").And.Contain("silo_job_run"));
+
+        var build = tools.Single(t => t.Name == "silo_diagram_build");
+        Assert.That(build.InputSchema["required"]!.AsArray().Select(r => r!.GetValue<string>()), Is.EquivalentTo(new[] { "Name", "Nodes" }));
+        Assert.That(build.InputSchema["properties"]!["Nodes"]!["type"]!.AsArray().Select(t => t!.GetValue<string>()), Does.Contain("array"));
+    }
+
+    [Test]
+    public void Without_changes_allowed_only_the_tools_that_read_are_listed()
+    {
+        var registry = new Silo.Actions.ActionRegistry();
+        Silo.Scripting.SiloApiActions.Register(registry);
+        Silo.Scripting.AgentActions.Register(registry);
+
+        var tools = McpServerCore.ActionTools(registry, false).Select(t => t.Tool).ToList();
+
+        Assert.That(tools.Select(t => t.Name), Does.Contain("silo_item_list").And.Not.Contain("silo_item_create").And.Not.Contain("silo_silo_close"));
+        Assert.That(tools.All(t => t.Annotations!["readOnlyHint"]!.GetValue<bool>()));
+    }
+
+    [Test]
+    public void Action_names_become_tool_names()
+    {
+        Assert.That(McpServerCore.ToolName("Item.Create"), Is.EqualTo("silo_item_create"));
+        Assert.That(McpServerCore.ToolName("Connector.ForAddress"), Is.EqualTo("silo_connector_foraddress"));
+    }
 }

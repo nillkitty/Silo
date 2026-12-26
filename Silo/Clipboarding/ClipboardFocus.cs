@@ -1,4 +1,6 @@
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using System.Windows.Media.Media3D;
 
 namespace Silo.Clipboarding;
@@ -11,6 +13,27 @@ namespace Silo.Clipboarding;
 /// </summary>
 public static class ClipboardFocus
 {
+    /// <summary>The hosted native window the key being handled now was pressed in; null between keys and for other keys.</summary>
+    private static System.Windows.Interop.HwndHost? _keyHost;
+
+    private static bool _watching;
+
+    /// <summary>Starts noting which keys are pressed in a hosted native window (see <see cref="Resolve" />), in every window.</summary>
+    public static void WatchKeys()
+    {
+        if (_watching) return;
+        _watching = true;
+
+        // the window sees a key first (it tunnels down from there); forgotten once the key has been handled
+        EventManager.RegisterClassHandler(typeof(Window), UIElement.PreviewKeyDownEvent,
+                                          new KeyEventHandler((_, e) =>
+                                                              {
+                                                                  _keyHost = e.OriginalSource as System.Windows.Interop.HwndHost;
+                                                                  if (_keyHost is not null)
+                                                                      Dispatcher.CurrentDispatcher.BeginInvoke(() => _keyHost = null, DispatcherPriority.Background);
+                                                              }), true);
+    }
+
     public static ClipboardContext Resolve(DependencyObject? from)
     {
         IReadOnlyList<ICopyable> selection = [];
@@ -20,7 +43,9 @@ public static class ClipboardFocus
         // A hosted native window (the WebView2 of the diagram editor and the browser panes) has the keyboard and its own
         // clipboard: Ctrl+C / X / V belong to it. The WebView2 hands those keys to WPF before the page sees them and drops them
         // when WPF handles them, so claiming them here for whatever is around it would take copy and paste away from the page.
+        // WPF tries the key's command again at every parent as the key bubbles, so the parents of that window decline too.
         if (from is System.Windows.Interop.HwndHost) return new ClipboardContext(selection, targets);
+        if (_keyHost is { } host && from is Visual v && host.IsDescendantOf(v)) return new ClipboardContext(selection, targets);
 
         void AddTarget(IPastable p)
         {

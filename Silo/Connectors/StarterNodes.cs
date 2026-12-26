@@ -84,10 +84,16 @@ internal static class StarterNodes
         }
     }
 
+    private static readonly Uri SystemUri   = new("silo:///starter/system");
+    private static readonly Uri UniverseUri = new("silo:///starter/universe");
+
+    /// <summary>Whether <paramref name="uri" /> is the System or Universe group: those start collapsed each time a Silo opens.</summary>
+    public static bool IsGroup(Uri? uri) => uri is not null && (uri == SystemUri || uri == UniverseUri);
+
     private static SiloNode Group(string name, string key, string icon)
     {
         var uri = new Uri("silo:///starter/" + key);
-        return new SiloNode(new FolderModel(name, "Group", uri, IconRef.FromKey(icon)), name, uri, IconRef.FromKey(icon), 1);
+        return new SiloNode(new FolderModel(name, "Group", uri, IconRef.FromKey(icon)), name, uri, IconRef.FromKey(icon), null);
     }
 
     private static SiloNode Leaf(LabLauncher model)

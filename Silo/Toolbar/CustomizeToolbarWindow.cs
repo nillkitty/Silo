@@ -389,6 +389,32 @@ internal sealed class IconPickerWindow : Window
     /// <summary>The person asked for the button's own icon back.</summary>
     public bool UseDefault { get; private set; }
 
+    /// <summary>A picture file chosen instead of a key (only when the picker offers pictures).</summary>
+    public Uri? SelectedSource { get; private set; }
+
+    /// <summary>
+    ///     Asks for an icon in a modal picker. Returns false when cancelled; otherwise <paramref name="icon" /> is what was
+    ///     chosen, null for "use the default".
+    /// </summary>
+    /// <param name="allowPictures">Also offer a picture file (.ico, .png...), not only the app's own icons.</param>
+    public static bool Ask(Window? owner, IconRef? current, bool allowPictures, out IconRef? icon, string title = "Choose Icon")
+    {
+        icon = current;
+        var picker = new IconPickerWindow(current?.Key, allowPictures) { Title = title, Owner = owner ?? Application.Current?.MainWindow };
+        if (current?.Source is { } source) picker.ShowPicture(source);
+        if (picker.ShowDialog() != true) return false;
+
+        icon = picker.UseDefault ? null : picker.SelectedSource is { } uri ? IconRef.FromUri(uri) : picker.SelectedKey is { } key ? IconRef.FromKey(key) : null;
+        return true;
+    }
+
+    private void ShowPicture(Uri source)
+    {
+        SelectedSource = source;
+        SelectedKey    = null;
+        _name.Text     = source.IsFile ? source.LocalPath : source.OriginalString;
+    }
+
     /// <summary>The icon keys the app draws its own icons with (Resources/NavIcons.xaml).</summary>
     internal static IEnumerable<string> IconKeys()
     {
@@ -426,21 +452,22 @@ internal sealed class IconPickerWindow : Window
             string k = key;
             button.Click += (_, _) =>
                             {
-                                SelectedKey = k;
-                                _name.Text  = k;
+                                SelectedKey    = k;
+                                SelectedSource = null;
+                                _name.Text     = k;
                                 foreach (var other in _panel.Children.OfType<ToggleButton>())
                                     other.IsChecked = ReferenceEquals(other, button);
                             };
             _panel.Children.Add(button);
         }
 
-        _name.Text = SelectedKey ?? string.Empty;
+        _name.Text = SelectedSource is { } source ? (source.IsFile ? source.LocalPath : source.OriginalString) : SelectedKey ?? string.Empty;
     }
 
-    public IconPickerWindow(string? current)
+    public IconPickerWindow(string? current, bool allowPictures = false)
     {
         Title                 = "Change Icon";
-        Width                 = 520;
+        Width                 = allowPictures ? 640 : 520;
         Height                = 460;
         ShowInTaskbar         = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -468,7 +495,20 @@ internal sealed class IconPickerWindow : Window
                          UseDefault   = true;
                          DialogResult = true;
                      };
-        ok.Click += (_, _) => { DialogResult = SelectedKey is not null; };
+        ok.Click += (_, _) => { DialogResult = SelectedKey is not null || SelectedSource is not null; };
+        if (allowPictures)
+        {
+            var file = new Button { Content = "_Picture File…", Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(10, 4, 10, 4) };
+            file.Click += (_, _) =>
+                          {
+                              if (Ui.Dialogs.OpenFile("Choose a picture", "Pictures (*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg)|*.ico;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.svg|All files (*.*)|*.*") is not { } path) return;
+
+                              ShowPicture(new Uri(path, UriKind.Absolute));
+                              foreach (var other in _panel.Children.OfType<ToggleButton>()) other.IsChecked = false;
+                          };
+            buttons.Children.Add(file);
+        }
+
         buttons.Children.Add(def);
         buttons.Children.Add(ok);
         buttons.Children.Add(cancel);

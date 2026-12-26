@@ -1,5 +1,3 @@
-using System.IO;
-using System.Windows.Markup;
 using Silo.DbModel;
 using Silo.Providers.Data.Validation;
 
@@ -40,7 +38,10 @@ public interface IPlaceholderPopulationDialog
 /// <param name="Cancel">True if user cancelled out of the dialog</param>
 /// <param name="FilePath">The file path to create</param>
 /// <param name="Template">The template to use</param>
-/// <param name="Mode">The key of the project mode the new Silo starts in (<see cref="SiloProjectMode" />); null for the default.</param>
+/// <param name="Mode">
+///     The key of the project mode the new Silo starts in (<see cref="SiloProjectMode" />); null for the
+///     default.
+/// </param>
 public record NewSiloResult(bool Cancel, string? FilePath, SiloTemplate? Template, string? Mode = null);
 
 public interface INewSiloBuilder
@@ -59,13 +60,4 @@ public interface INewSiloBuilder
 public interface ISiloLoader
 {
     IDatabaseProvider Load(FileInfo fi);
-}
-
-[ContentProperty(nameof(Items))]
-public class SiloTemplate
-{
-    public string       Description { get; set; } = string.Empty;
-    public IconRef?     Icon        { get; set; }
-    public List<object> Items       { get; set; } = [];
-    public string       Name        { get; set; } = string.Empty;
 }

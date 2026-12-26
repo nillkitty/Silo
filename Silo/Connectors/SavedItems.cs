@@ -114,6 +114,9 @@ public static class SavedItems
 
             foreach (var record in records)
             {
+                // until the person is one of the Silo's users, the personal list is the shared rows: list them once, as shared
+                if (record.Scope != scope) continue;
+
                 if (!showInternal && InternalPrefixes.Any(p => record.Key.StartsWith(p, StringComparison.OrdinalIgnoreCase)))
                     continue;
 

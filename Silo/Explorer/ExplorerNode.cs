@@ -9,7 +9,7 @@ using Silo.Toolbar;
 namespace Silo.Explorer;
 
 /// <summary>A context-menu entry of an <see cref="ExplorerNode" />.</summary>
-public sealed record ExplorerAction(string Header, Action Run);
+public sealed record ExplorerAction(string Header, Action Run, string? Icon = null, bool IsDestructive = false, string? ToolTip = null);
 
 /// <summary>
 ///     One node of the Explorer tree (the browsable tree on the left, like SSMS's Object Explorer): a world, a folder, a
@@ -32,7 +32,7 @@ public sealed class ExplorerNode : INotifyPropertyChanged, IOverridableNode, ICo
         foreach (var action in Actions?.Invoke() ?? [])
         {
             var run = action.Run;
-            yield return ProvidedCommand.From("action:" + n++, action.Header, run, group: NodeCommand.ActionsGroup);
+            yield return ProvidedCommand.From("action:" + n++, action.Header, run, action.Icon, toolTip: action.ToolTip, group: NodeCommand.ActionsGroup) with { IsDestructive = action.IsDestructive };
         }
     }
 
@@ -86,6 +86,9 @@ public sealed class ExplorerNode : INotifyPropertyChanged, IOverridableNode, ICo
     /// <summary>Opens expanded the first time the tree is shown for a Silo.</summary>
     public bool ExpandByDefault { get; init; }
 
+    /// <summary>Starts collapsed each time a Silo is opened, whatever the Silo remembered (the System and Universe groups).</summary>
+    public bool CollapseOnOpen { get; init; }
+
     /// <summary>The key of the document tab this node shows; two nodes with the same key share one tab. Null: the node has no view.</summary>
     public string? DocKey { get; init; }
 
@@ -93,7 +96,7 @@ public sealed class ExplorerNode : INotifyPropertyChanged, IOverridableNode, ICo
     ///     Changes whenever something shown for the node (its details) changes without its name changing -- a table's
     ///     modified time, say -- so the tree knows to refresh the Properties pane.
     /// </summary>
-    public string? Stamp { get; init; }
+    public string? Stamp { get; set; }
 
     /// <summary>What double-click / Enter does for a node that has no document view (opening a diagram in the canvas, say).</summary>
     public Action? Activate { get; init; }
@@ -139,6 +142,12 @@ public sealed class ExplorerNode : INotifyPropertyChanged, IOverridableNode, ICo
 
     /// <summary>Rebuilds the whole tree from the Silo, keeping what is expanded and selected. Set by the tree.</summary>
     public Action? RebuildTree { get; set; }
+
+    /// <summary>
+    ///     Called after the node's children were replaced in place (a folder read on demand has been read), so the tree can take in the
+    ///     new nodes without rebuilding itself. Set by the tree; null: <see cref="RebuildTree" /> is used instead.
+    /// </summary>
+    public Action<ExplorerNode>? ChildrenSpliced { get; set; }
 
     /// <summary>
     ///     The node Refresh acts on: this one when it reads its children on demand (<see cref="Reload" />), else the node above it when

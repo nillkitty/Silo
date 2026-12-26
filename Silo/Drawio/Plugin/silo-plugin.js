@@ -388,7 +388,7 @@
         ['Image', 'imageImage', /^image|^imageAspect$/i],
         ['Label', 'textFormatImage', /^(noLabel|overflow|labelPadding|labelPosition|verticalLabelPosition|labelBackgroundColor|labelBorderColor|labelWidth|textDirection|textOpacity|horizontal|autosize|autosizeText|shapeInside.*|spacing.*|whiteSpace|html|placeholders|movableLabel|boundedLbl|fontColor|fontSize|fontFamily|fontStyle|align|verticalAlign)$/i],
         ['Connections', 'linkImage', /^(portConstraint|portConstraintRotation|connectable|allowArrows|snapToPoint|outlineConnect|perimeterSpacing|sourcePortConstraint|targetPortConstraint|jettySize|orthogonal|orthogonalLoop|edgeStyle|elbow|curved|bezier|bendable|segment|noJump|jumpLayers|jumpStyle|jumpSize|anchorPointDirection|ignoreEdge|flowAnimation.*|arrowSize|arrowWidth|startWidth|endWidth|start(Arrow|Fill|Size|FillColor|StrokeColor)|end(Arrow|Fill|Size|FillColor|StrokeColor)|sourcePerimeterSpacing|targetPerimeterSpacing|fixedPointSpacing)$/i],
-        ['Container', 'addBoxImage', /^(container|containerType|dropTarget|collapsible|collapsedPoints|foldingIcon.*|recursiveResize|resizeParent.*|resizeLast.*|expand|expandToFront|contract|part|childLayout|stackLayout|horizontalStack|resizeChildren|moveCells|treeFolding|treeMoving|marginBottom|marginTop|marginLeft|marginRight|fixedRows|rowLines|columnLines|colspan|rowspan|tableRender|autosizeGrid)$/i],
+        ['Container', 'addBoxImage', /^(container|containerType|dropTarget|collapsible|collapsedPoints|foldingIcon.*|recursiveResize|resizeParent.*|resizeLast.*|expand|expandToFront|contract|part|childLayout|stackLayout|horizontalStack|resizeChildren|moveCells|treeFolding|treeMoving|marginBottom|marginTop|marginLeft|marginRight|fixedRows|rowLines|columnLines|colspan|rowspan|tableRender|autosizeGrid|gridSpacing|gridPadding|gridColumns|gridCellWidth|gridCellHeight|gridFit)$/i],
         ['Behavior', 'selectImage', /^(editable|movable|resizable|resizeWidth|resizeHeight|rotatable|cloneable|deletable|locked|lockedGroup|lockedGroupIcon|pointerEvents|selectParentFirst|editIcon|moveIcon|connectIcon|metaEdit|backgroundOutline|enumerate|enumerateValue)$/i],
         ['Fill and Line', 'fillColorImage', /(Color|Opacity|^darkOpacity2$|^fillStyle$|^fillWeight$|^hachure.*|^jiggle$|^curveFitting$|^simplification$|^disableMultiStroke.*|^sketch.*|^comic$|^dashed$|^dash.*|^strokeWidth$|^linecap$|^linejoin$|^miterlimit$|^shadow|^glass$|^fixDash$|^fixedDash$)/i],
         ['Shape', 'shapesImage', /.*/]
@@ -446,9 +446,9 @@
 
     function drawnIcon(name) {
         var svg;
-        if (name === 'silo') // the Silo app icon (same cube as Assets/Silo.ico); in color, so not an adaptive (inverted) asset
-            svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M50 5L91 27.5L50 50L9 27.5Z" fill="#9ad7ff"/>' +
-                '<path d="M9 27.5L50 50V95L9 72.5Z" fill="#3b8de0"/><path d="M50 50L91 27.5V72.5L50 95Z" fill="#1d4f9c"/></svg>';
+        if (name === 'silo') // the Silo app icon (same drawing as Assets/Silo.svg, from Assets/Make-SiloIcon.ps1); white body, so not an adaptive (inverted) asset
+            svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5,3.8 A5,2 0 0 1 21.5,3.8 V15.2 A5,2 0 0 1 11.5,15.2 Z" fill="#fff"/><g fill="none" stroke="#000" stroke-width="2"><path d="M11.5,3.8 V15.2 A5,2 0 0 0 21.5,15.2 V3.8"/><path d="M11.5,3.8 A5,2 0 1 1 21.5,3.8 A5,2 0 1 1 11.5,3.8 Z"/></g><path d="M8.6,8.6 L14.49,12 L14.49,18.8 L8.6,22.2 L2.71,18.8 L2.71,12 Z" fill="#fff" stroke="#fff" stroke-width="4.2"/>' +
+                '<g fill="none" stroke="#000" stroke-width="2"><path d="M8.6,8.6 L14.49,12 L14.49,18.8 L8.6,22.2 L2.71,18.8 L2.71,12 Z"/><path d="M2.71,12 L8.6,15.4 L14.49,12 M8.6,15.4 L8.6,22.2"/></g></svg>';
         else if (DRAWN[name])
             svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000"><path d="M4 4h16v16H4z" stroke-width="1.2" stroke-dasharray="2 2" opacity=".5"/><path d="' + DRAWN[name] + '" stroke-width="2.6" stroke-linecap="square"/></svg>';
         else if (name === 'compass')
@@ -1469,7 +1469,7 @@
     // graph.getPreferredSizeForCell, Editor.commonVertexProperties / commonEdgeProperties, mxCellRenderer.defaultShapes,
     // mxStencilRegistry.stencils, mxStyleRegistry.values, mxMarker.markers.
 
-    var SE_LAYOUTS = ['stackLayout', 'treeLayout', 'flowLayout', 'circleLayout', 'organicLayout', 'tableLayout'];
+    var SE_LAYOUTS = ['stackLayout', 'treeLayout', 'flowLayout', 'circleLayout', 'organicLayout', 'tableLayout', 'siloGrid'];
     var SE_FONTS = ['Helvetica', 'Arial', 'Verdana', 'Tahoma', 'Times New Roman', 'Georgia', 'Garamond', 'Courier New', 'Lucida Console', 'Comic Sans MS'];
     var SE_STACK_KEYS = ['horizontalStack', 'resizeLast', 'resizeParentMax', 'stackSpacing', 'stackBorder', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'allowGaps', 'stackUnitSize'];
     var SE_SPACING_KEYS = ['spacing', 'spacingTop', 'spacingRight', 'spacingBottom', 'spacingLeft'];
@@ -1531,6 +1531,12 @@
         resizeLast: ['bool', '0', 'stackLayout: the last child stretches to fill the rest of the container. Only when resizeParent=0.'],
         horizontalStack: ['bool', '1', 'stackLayout: 1 lines the children up left to right, 0 top to bottom.'],
         stackSpacing: ['num', '0', 'stackLayout: gap between the children.'],
+        gridSpacing: ['num', '10', 'siloGrid: space between the cells.'],
+        gridPadding: ['num', '10', 'siloGrid: space between the cells and the container edge (below a swimlane title).'],
+        gridColumns: ['num', '0', 'siloGrid: number of columns; 0 fits as many as the container width takes.'],
+        gridCellWidth: ['num', '0', 'siloGrid: cell width; 0 is the widest child.'],
+        gridCellHeight: ['num', '0', 'siloGrid: cell height; 0 is the tallest child.'],
+        gridFit: ['bool', '0', 'siloGrid: 1 scales each child to fill its cell, keeping its aspect ratio; 0 keeps its size.'],
         stackBorder: ['num', '0', 'stackLayout: space between the container\'s edge and the children, on every side.'],
         marginTop: ['num', '0', 'stackLayout: extra space between the container\'s top (below the title) and the children.'],
         marginRight: ['num', '0', 'stackLayout: extra space between the container\'s right edge and the children.'],
@@ -2169,6 +2175,7 @@
         area.appendChild(host);
 
         var scratch = new window.Graph(host, null, null, graph.getStylesheet());
+        guard('gridLayout.preview', function () { installGridLayout(scratch); });
         scratch.setEnabled(false);
         scratch.gridEnabled = graph.gridEnabled;
         scratch.gridSize = graph.gridSize;
@@ -3753,7 +3760,10 @@
         '.sp-shapes{display:flex;flex-wrap:wrap;gap:5px;}' +
         '.sp-shapes>a{border-radius:6px;border:1.3px solid rgba(128,128,128,.45)!important;transition:transform .12s,box-shadow .12s;}' +
         '.sp-shapes>a:hover{transform:scale(1.12);box-shadow:0 3px 8px rgba(0,0,0,.25);}' +
-        '.sp-native-body>div{border-left:0!important;}';
+        '.sp-native-body>div{border-left:0!important;}' +
+        // draw.io's own rows, sections or not (Opacity is a bare row), at their own width and centered
+        '.sp-native-inner{max-width:264px;margin:0 auto;}' +
+        '.sp-native-inner>*{max-width:none!important;margin-left:0!important;margin-right:0!important;}';
 
     function installStylePanelCss() {
         if (document.getElementById('silo-style-panel-css')) return;
@@ -4376,6 +4386,34 @@
             if (a && /(^|\+)(0|6)$/.test(a.shortcut || '')) a.shortcut = null;
         });
         log('unbound draw.io keys: ' + taken.join(', '));
+    }
+
+    /**
+     * Ctrl+C / X / V that always reach draw.io. draw.io catches the native copy and paste by focusing a hidden editable
+     * element (ui.clipboardElt) when Ctrl goes down; when that did not happen (the focus was elsewhere, Ctrl went down outside
+     * the editor), the key would do nothing. Then the key runs draw.io's own Copy / Cut / Paste action, as the menus do.
+     * Typing in a field or a label is left alone. VERIFY on a version change: ui.clipboardElt, the copy / cut / paste actions.
+     */
+    function installClipboardKeys(ui) {
+        var graph = ui.editor.graph;
+        var ACTIONS = { KeyC: 'copy', KeyX: 'cut', KeyV: 'paste' };
+        document.addEventListener('keydown', function (e) {
+            var name = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey ? ACTIONS[e.code] : null;
+            if (!name) return;
+            guard('clipboardKeys', function () {
+                var t = e.target, active = document.activeElement;
+                if (active && active === ui.clipboardElt) return;   // draw.io's own path is ready
+                if (graph.isEditing() || (ui.dialogs && ui.dialogs.length) || !graph.isEnabled()) return;
+                if (t && t !== ui.typingShim && (t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) ||
+                          (t.tagName === 'INPUT' && !/^(checkbox|radio|button|range|color)$/i.test(t.type)))) return;
+                var action = ui.actions.get(name);
+                if (!action || (typeof action.isEnabled === 'function' && !action.isEnabled())) return;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                action.funct();
+                log('clipboard key ran the ' + name + ' action');
+            });
+        }, true);
     }
 
     function installStyleKeys(ui) {
@@ -5280,6 +5318,7 @@
                 var scratch = null, primary = null;
                 guard('stylePanel.preview', function () {
                     scratch = new window.Graph(host, null, null, graph.getStylesheet());
+                    installGridLayout(scratch);
                     scratch.setEnabled(false);
                     scratch.maxFitScale = 2;
                     if (typeof scratch.setTooltips === 'function') scratch.setTooltips(false);
@@ -5715,10 +5754,15 @@
                     line.style.padding = '4px 6px';
                     body.appendChild(line);
                     body._line = line;
-                    nodes.forEach(function (n) { body.appendChild(n); });
+                    // folding hides this wrapper, never the sections themselves: draw.io hides some on its own (an empty
+                    // Line Jumps), and showing them all again would undo that
+                    var inner = spEl('div', 'sp-native-inner');
+                    nodes.forEach(function (n) { inner.appendChild(n); });
+                    body.appendChild(inner);
+                    body._inner = inner;
                 }
                 body._line.style.display = folded ? '' : 'none';
-                nodes.forEach(function (n) { n.style.display = folded ? 'none' : ''; });
+                body._inner.style.display = folded ? 'none' : '';
             }
         });
     }
@@ -6597,6 +6641,297 @@
         });
     }
 
+    // ---- the grid container: childLayout=siloGrid -----------------------------------------------------------------------
+    //
+    // Lays a container's children out in equal cells, left to right, wrapping into rows, in child order. Children keep
+    // their size (gridFit=1: scaled to fill the cell, aspect ratio kept) and sit centred in their cell. Style keys:
+    //   gridSpacing    space between cells (10)          gridPadding    space between the cells and the container's edge (10)
+    //   gridColumns    columns; 0 fits as many as the container's width takes (0)
+    //   gridCellWidth / gridCellHeight   the cell size; 0 is the largest child's (0)
+    //   gridFit        1 scales each child to fill its cell, keeping its aspect ratio (0)
+    //   resizeParent   1 grows / shrinks the container to fit the rows (and, with gridColumns, the columns) (1)
+    // A swimlane's title area is kept clear. Up/Left and Down/Right move the selected child one place earlier / later (as
+    // draw.io does in a stack layout); dragging a child drops it into the cell under the pointer.
+    // VERIFY on a draw.io bump: graph.layoutManager.getLayout (wrapped), mxLayoutManager.cellsMoved -> layout.moveCell.
+
+    var GRID_LAYOUT = 'siloGrid';
+
+    function SiloGridLayout(graph, parent) {
+        window.mxGraphLayout.call(this, graph);
+        this.parent = parent;
+    }
+
+    function defineGridLayout() {
+        if (SiloGridLayout.prototype instanceof window.mxGraphLayout) return;
+        SiloGridLayout.prototype = Object.create(window.mxGraphLayout.prototype);
+        SiloGridLayout.prototype.constructor = SiloGridLayout;
+
+        /** The children it places: visible vertices with an absolute geometry, in child order. */
+        SiloGridLayout.prototype.items = function (parent) {
+            var model = this.graph.getModel(), items = [];
+            for (var i = 0; i < model.getChildCount(parent); i++) {
+                var c = model.getChildAt(parent, i), g = model.getGeometry(c);
+                if (model.isVertex(c) && g && !g.relative && model.isVisible(c)) items.push(c);
+            }
+            return items;
+        };
+
+        /** The settings and cell size for a container and its items: { spacing, padding, left, top, cw, ch, cols, fit }. */
+        SiloGridLayout.prototype.measure = function (parent, items) {
+            var graph = this.graph, model = graph.getModel(), style = graph.getCellStyle(parent);
+            function n(key, def) { var v = parseFloat(style[key]); return isFinite(v) && v >= 0 ? v : def; }
+            var s = {
+                spacing: n('gridSpacing', 10), padding: n('gridPadding', 10), fit: style.gridFit == '1',
+                resize: mxUtils.getValue(style, 'resizeParent', '1') == '1' && !(graph.isTransparentBounds && graph.isTransparentBounds(parent))
+            };
+            var start = graph.getStartSize(parent) || { x: 0, y: 0, width: 0, height: 0 };
+            s.left = s.padding + (start.width || 0);
+            s.top = s.padding + (start.height || 0);
+            s.cw = n('gridCellWidth', 0);
+            s.ch = n('gridCellHeight', 0);
+            var autoW = !(s.cw > 0), autoH = !(s.ch > 0);
+            items.forEach(function (c) {
+                var g = model.getGeometry(c);
+                if (autoW) s.cw = Math.max(s.cw, g.width);
+                if (autoH) s.ch = Math.max(s.ch, g.height);
+            });
+            s.cw = Math.max(1, s.cw);
+            s.ch = Math.max(1, s.ch);
+            var fixed = Math.floor(n('gridColumns', 0));
+            var geo = model.getGeometry(parent);
+            s.fixedColumns = fixed > 0;
+            s.cols = fixed > 0 ? fixed : Math.max(1, Math.floor(((geo ? geo.width : 0) - s.left - s.padding + s.spacing) / (s.cw + s.spacing)));
+            return s;
+        };
+
+        SiloGridLayout.prototype.execute = function (parent) {
+            parent = parent || this.parent;
+            var graph = this.graph, model = graph.getModel(), pgeo = model.getGeometry(parent);
+            if (!pgeo) return;
+            var items = this.items(parent);
+            if (!items.length) return;
+            var s = this.measure(parent, items);
+            var rows = Math.ceil(items.length / s.cols);
+            var cols = s.fixedColumns ? s.cols : Math.min(s.cols, items.length);
+
+            model.beginUpdate();
+            try {
+                items.forEach(function (c, i) {
+                    var g = model.getGeometry(c), w = g.width, h = g.height;
+                    if (s.fit && w > 0 && h > 0) {
+                        var k = Math.min(s.cw / w, s.ch / h);
+                        w *= k; h *= k;
+                    }
+                    var x = s.left + (i % s.cols) * (s.cw + s.spacing) + (s.cw - w) / 2;
+                    var y = s.top + Math.floor(i / s.cols) * (s.ch + s.spacing) + (s.ch - h) / 2;
+                    if (Math.abs(g.x - x) > 0.01 || Math.abs(g.y - y) > 0.01 || Math.abs(g.width - w) > 0.01 || Math.abs(g.height - h) > 0.01) {
+                        g = g.clone();
+                        g.x = x; g.y = y; g.width = w; g.height = h;
+                        model.setGeometry(c, g);
+                    }
+                });
+
+                if (s.resize) {
+                    var height = s.top + rows * s.ch + (rows - 1) * s.spacing + s.padding;
+                    var width = s.left + cols * s.cw + (cols - 1) * s.spacing + s.padding;
+                    // fitting columns: the width is the person's (it decides the columns), but never narrower than one cell
+                    if (!s.fixedColumns) width = Math.max(pgeo.width, s.left + s.cw + s.padding);
+                    if (Math.abs(pgeo.width - width) > 0.01 || Math.abs(pgeo.height - height) > 0.01) {
+                        pgeo = pgeo.clone();
+                        pgeo.width = width;
+                        pgeo.height = height;
+                        model.setGeometry(parent, pgeo);
+                    }
+                }
+            } finally {
+                model.endUpdate();
+            }
+        };
+
+        /** A child dragged inside the container: put it in the cell under the pointer (x, y in view coordinates). */
+        SiloGridLayout.prototype.moveCell = function (cell, x, y) {
+            var graph = this.graph, model = graph.getModel(), parent = model.getParent(cell);
+            var pstate = graph.getView().getState(parent);
+            if (!pstate) return;
+            var items = this.items(parent), from = items.indexOf(cell);
+            if (from < 0) return;
+            var s = this.measure(parent, items), scale = graph.getView().scale;
+            var lx = (x - pstate.x) / scale - s.left, ly = (y - pstate.y) / scale - s.top;
+            var col = Math.max(0, Math.min(s.cols - 1, Math.floor((lx + s.spacing / 2) / (s.cw + s.spacing))));
+            var row = Math.max(0, Math.floor((ly + s.spacing / 2) / (s.ch + s.spacing)));
+            var to = Math.max(0, Math.min(items.length - 1, row * s.cols + col));
+            if (to !== from) model.add(parent, cell, parent.getIndex(items[to]));
+        };
+    }
+
+    /** Teaches a graph's layout manager childLayout=siloGrid (the editor's graph, and the scratch graphs of the previews). */
+    function installGridLayout(graph) {
+        var manager = graph && graph.layoutManager;
+        if (!manager || manager.siloGrid) return;
+        defineGridLayout();
+        var getLayout = manager.getLayout;
+        manager.getLayout = function (cell, eventName) {
+            var style = cell && this.graph.getCellStyle(cell);
+            if (style && style.childLayout === GRID_LAYOUT) {
+                // the same gate draw.io's own layouts use: not collapsed, and on BEGIN_UPDATE only when the parent has a layout too
+                var parent = this.graph.model.getParent(cell);
+                if (this.graph.isCellCollapsed(cell) || (eventName == mxEvent.BEGIN_UPDATE && !this.hasLayout(parent, eventName))) return null;
+                return new SiloGridLayout(this.graph, cell);
+            }
+            return getLayout.apply(this, arguments);
+        };
+        manager.siloGrid = true;
+    }
+
+    /** Up/Left and Down/Right on a single selected child of a grid container move it one place earlier / later. */
+    function installGridKeys(ui) {
+        var graph = ui.editor.graph;
+        document.addEventListener('keydown', function (e) {
+            var back = e.key === 'ArrowUp' || e.key === 'ArrowLeft', ahead = e.key === 'ArrowDown' || e.key === 'ArrowRight';
+            if ((!back && !ahead) || e.ctrlKey || e.metaKey || e.altKey) return;
+            guard('gridKeys', function () {
+                if (graph.isEditing() || (ui.dialogs && ui.dialogs.length) || !graph.isEnabled() || graph.getSelectionCount() !== 1) return;
+                var t = e.target;
+                if (t && t !== ui.clipboardElt && t !== ui.typingShim &&
+                    (t.isContentEditable || /^(TEXTAREA|SELECT|INPUT)$/.test(t.tagName))) return;
+                var model = graph.getModel(), cell = graph.getSelectionCell(), parent = model.getParent(cell);
+                if (!model.isVertex(cell) || graph.isCellLocked(cell) || !parent) return;
+                var layout = graph.layoutManager && graph.layoutManager.getLayout(parent);
+                if (!(layout instanceof SiloGridLayout)) return;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                var items = layout.items(parent), i = items.indexOf(cell), to = i + (back ? -1 : 1);
+                if (i < 0 || to < 0 || to >= items.length) return;
+                model.add(parent, cell, parent.getIndex(items[to]));
+            });
+        }, true);
+    }
+
+    // ---- color nudge keys: step the fill / line color's R, G, B or A by a fixed amount --------------------------------
+
+    /**
+     * Keys that step the selection's fill and/or line color along one channel. Bindings come from the host
+     * (DrawioOptions.ColorNudgeKeys) as "target.channel+=Keys" or "target.channel-=Keys", e.g. "fill.r+=Ctrl+Alt+R",
+     * where target is fill, line or both, channel is r, g, b or a, and Keys is modifiers (Ctrl, Alt, Shift, Meta) plus a
+     * key (a letter, a digit, or a KeyboardEvent.key / .code name such as ArrowUp or BracketLeft). R, G and B change the
+     * hex color (fillColor / strokeColor); A changes fillOpacity / strokeOpacity, read as 0..255. Values clamp at 0 and
+     * 255. A cell without a color starts from draw.io's defaults (white fill, black line).
+     * VERIFY on a version change: graph.getEditableCells, graph.getCellStyle, graph.setCellStyles.
+     */
+    function parseNudgeBinding(text) {
+        var m = /^\s*(fill|line|stroke|both)\s*\.\s*([rgba])\s*([+-])\s*=\s*(.+?)\s*$/i.exec(text || '');
+        if (!m) return null;
+        var parts = m[4].split('+').map(function (p) { return p.trim(); }).filter(function (p) { return p.length; });
+        // "Ctrl+Alt++" style bindings: a trailing empty part means the key is "+"
+        if (/\+\s*\+\s*$/.test(m[4])) parts.push('+');
+        if (!parts.length) return null;
+        var key = parts.pop(), mods = { ctrl: false, alt: false, shift: false, meta: false };
+        for (var i = 0; i < parts.length; i++) {
+            var p = parts[i].toLowerCase();
+            if (p === 'ctrl' || p === 'control') mods.ctrl = true;
+            else if (p === 'alt' || p === 'option') mods.alt = true;
+            else if (p === 'shift') mods.shift = true;
+            else if (p === 'meta' || p === 'win' || p === 'cmd') mods.meta = true;
+            else return null;
+        }
+        var target = m[1].toLowerCase();
+        return {
+            text: text.trim(),
+            targets: target === 'both' ? ['fill', 'line'] : [target === 'stroke' ? 'line' : target],
+            channel: m[2].toLowerCase(),
+            sign: m[3] === '+' ? 1 : -1,
+            mods: mods,
+            key: key
+        };
+    }
+
+    function nudgeKeyMatches(b, e) {
+        if (!!e.ctrlKey !== b.mods.ctrl || !!e.altKey !== b.mods.alt || !!e.shiftKey !== b.mods.shift || !!e.metaKey !== b.mods.meta) return false;
+        var k = b.key, code = e.code || '';
+        // e.code first (layout-independent); keyCode when there is no code (synthesized input, some remote-desktop setups)
+        if (/^[a-z]$/i.test(k)) return code ? code === 'Key' + k.toUpperCase() : e.keyCode === k.toUpperCase().charCodeAt(0);
+        if (/^[0-9]$/.test(k)) return code ? code === 'Digit' + k || code === 'Numpad' + k : e.keyCode === 48 + +k || e.keyCode === 96 + +k;
+        return code.toLowerCase() === k.toLowerCase() || (e.key || '').toLowerCase() === k.toLowerCase();
+    }
+
+    function nudgeHex(value, fallback) {
+        var m = /#([0-9a-f]{6}|[0-9a-f]{3})\b/i.exec(value || '');
+        var hex = m ? m[1] : fallback;
+        if (hex.length === 3) hex = hex.replace(/./g, '$&$&');
+        return [parseInt(hex.substr(0, 2), 16), parseInt(hex.substr(2, 2), 16), parseInt(hex.substr(4, 2), 16)];
+    }
+
+    function nudgeToHex(rgb) {
+        return '#' + rgb.map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join('').toUpperCase();
+    }
+
+    function nudgeColors(ui, binding, step) {
+        var graph = ui.editor.graph;
+        var cells = graph.getSelectionCells();
+        if (typeof graph.getEditableCells === 'function') cells = graph.getEditableCells(cells);
+        if (!cells || !cells.length) return null;
+
+        var delta = binding.sign * step, report = [];
+        graph.getModel().beginUpdate();
+        try {
+            cells.forEach(function (cell) {
+                var style = graph.getCellStyle(cell) || {};
+                binding.targets.forEach(function (target) {
+                    var colorKey = target === 'fill' ? 'fillColor' : 'strokeColor';
+                    var opacityKey = target === 'fill' ? 'fillOpacity' : 'strokeOpacity';
+                    if (binding.channel === 'a') {
+                        var pct = style[opacityKey] != null && style[opacityKey] !== '' ? parseFloat(style[opacityKey]) : 100;
+                        if (isNaN(pct)) pct = 100;
+                        var a = Math.max(0, Math.min(255, Math.round(pct * 2.55) + delta));
+                        var next = Math.round(a / 2.55);
+                        graph.setCellStyles(opacityKey, next === 100 ? null : String(next), [cell]);
+                        report.push(target + ' A ' + ('0' + a.toString(16)).slice(-2).toUpperCase());
+                    } else {
+                        var rgb = nudgeHex(style[colorKey], target === 'fill' ? 'FFFFFF' : '000000');
+                        var i = 'rgb'.indexOf(binding.channel);
+                        rgb[i] = Math.max(0, Math.min(255, rgb[i] + delta));
+                        var hex = nudgeToHex(rgb);
+                        graph.setCellStyles(colorKey, hex, [cell]);
+                        report.push(target + ' ' + hex);
+                    }
+                });
+            });
+        } finally {
+            graph.getModel().endUpdate();
+        }
+        return report;
+    }
+
+    function installColorNudgeKeys(ui) {
+        var graph = ui.editor.graph;
+        var step = Math.max(1, Math.min(255, parseInt(options.colorNudgeStep, 10) || 16));
+        var bindings = (options.colorNudgeKeys || []).map(function (t) {
+            var b = parseNudgeBinding(t);
+            if (!b) log('ignored color nudge binding: ' + t);
+            return b;
+        }).filter(Boolean);
+        if (!bindings.length) return;
+
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Control' || e.key === 'Alt' || e.key === 'Shift' || e.key === 'Meta') return;
+            var binding = bindings.filter(function (b) { return nudgeKeyMatches(b, e); })[0];
+            if (!binding) return;
+            guard('colorNudgeKeys', function () {
+                if (graph.isEditing() || (ui.dialogs && ui.dialogs.length) || !graph.isEnabled()) return;
+                var t = e.target;
+                if (t && t !== ui.clipboardElt && t !== ui.typingShim &&
+                    (t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) ||
+                     (t.tagName === 'INPUT' && !/^(checkbox|radio|button|range|color)$/i.test(t.type)))) return;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                var report = nudgeColors(ui, binding, step);
+                if (report && report.length && ui.editor && typeof ui.editor.setStatus === 'function')
+                    ui.editor.setStatus(mxUtils.htmlEntities(report.slice(0, 2).join(', ') + (report.length > 2 ? ', ...' : '')));
+            });
+        }, true);
+        log('color nudge keys: ' + bindings.map(function (b) { return b.text; }).join('; '));
+    }
+
     function install(ui) {
         state.ui = ui;
         state.graph = ui.editor.graph;
@@ -6611,6 +6946,9 @@
         features.styleEditor = guard('styleEditor', function () { installStyleEditor(ui); return true; }) === true;
         // after propertiesPanel: its init wrappers go around the Properties section's
         features.stylePanels = guard('stylePanels', function () { installStylePanels(ui); return true; }) === true;
+        features.clipboardKeys = guard('clipboardKeys', function () { installClipboardKeys(ui); return true; }) === true;
+        features.gridLayout = guard('gridLayout', function () { installGridLayout(state.graph); installGridKeys(ui); return true; }) === true;
+        features.colorNudgeKeys = guard('colorNudgeKeys', function () { installColorNudgeKeys(ui); return true; }) === true;
         features.formatResizer = options.resizableFormat === false ? false : guard('formatResizer', function () { installFormatResizer(ui); return true; }) === true;
 
         post('silo.ready', {

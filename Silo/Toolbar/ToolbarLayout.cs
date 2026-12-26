@@ -54,7 +54,42 @@ public sealed class ToolbarLayout
 
     public List<ToolbarSlot> Slots { get; set; } = [];
 
-    public ToolbarLayout Clone() => new() { Visible = Visible, Slots = Slots.Select(s => s.Clone()).ToList() };
+    /// <summary>
+    ///     The ids of the default layout's items this layout has been offered (see <see cref="OfferNewItems" />): an item the default gains
+    ///     later is added to the person's toolbar once, and stays off it if they then remove it. Null in a layout saved before this was kept.
+    /// </summary>
+    public List<string>? Offered { get; set; }
+
+    /// <summary>The default items added after layouts started being saved without <see cref="Offered" />: offered to such a layout.</summary>
+    private static readonly string[] AddedLater = ["tools.externalterminal", "view.terminalpane"];
+
+    public ToolbarLayout Clone() => new() { Visible = Visible, Slots = Slots.Select(s => s.Clone()).ToList(), Offered = Offered?.ToList() };
+
+    /// <summary>
+    ///     Puts the default layout's items this layout has never been offered into it, each after the item it follows in the default (else at
+    ///     the end). True when something was added.
+    /// </summary>
+    public bool OfferNewItems()
+    {
+        var defaults = Default().Slots.Where(s => !s.IsSeparator).Select(s => s.Id).ToList();
+        var offered  = Offered ?? defaults.Except(AddedLater).ToList();
+        bool added   = false;
+
+        for (int i = 0; i < defaults.Count; i++)
+        {
+            string id = defaults[i];
+            if (offered.Contains(id) || Slots.Any(s => s.Id == id)) continue;
+
+            int at = -1;
+            for (int j = i - 1; j >= 0 && at < 0; j--) at = Slots.FindIndex(s => s.Id == defaults[j]);
+            Slots.Insert(at < 0 ? Slots.Count : at + 1, new ToolbarSlot(id));
+            added = true;
+        }
+
+        bool changed = added || Offered is null || defaults.Except(Offered).Any();
+        Offered = defaults;
+        return changed;
+    }
 
     /// <summary>The layout a new install starts with (and Reset Toolbar returns to): every File / Edit / Help / Silo command, the node and tool groups, the Tools drop-down.</summary>
     public static ToolbarLayout Default()
@@ -70,13 +105,13 @@ public sealed class ToolbarLayout
             "silo.import", "-",
             // the selected Explorer node's own commands
             NodeCommandsId, "-",
-            // tools: those that offer commands, then a drop-down for the rest
-            ToolCommandsId, ToolsDropdownId, "-",
+            // tools: those that offer commands, then a drop-down for the rest; the terminals
+            ToolCommandsId, ToolsDropdownId, "tools.externalterminal", "view.terminalpane", "-",
             // Help and the toolbar itself
             "help.about", CustomizeId
         ];
 
-        return new ToolbarLayout { Slots = ids.Select(id => new ToolbarSlot(id)).ToList() };
+        return new ToolbarLayout { Slots = ids.Select(id => new ToolbarSlot(id)).ToList(), Offered = ids.Where(id => id != SeparatorId).ToList() };
     }
 
     /// <summary>
@@ -165,7 +200,16 @@ public static class ToolbarSettings
         try
         {
             if (File.Exists(SettingsFile) && ToolbarLayout.FromJson(File.ReadAllText(SettingsFile)) is { } layout)
+            {
+                // buttons the default gained since the layout was saved join it, once
+                if (layout.OfferNewItems())
+                {
+                    _layout = layout.Normalize();
+                    Save();
+                }
+
                 return layout;
+            }
         }
         catch (Exception ex)
         {

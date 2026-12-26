@@ -15,6 +15,9 @@ public static class NodeViews
     /// </summary>
     public static UIElement Build(ExplorerNode node)
     {
+        // a container lists what is in it, the way the Microsoft Management Console's result pane does
+        if (ContainerView.IsContainer(node)) return new ContainerView(node);
+
         var body = new StackPanel { Margin = new Thickness(16, 12, 16, 12) };
         body.Children.Add(new TextBlock { Text = node.Display, FontSize = 20, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
         body.Children.Add(Muted(node.Kind));

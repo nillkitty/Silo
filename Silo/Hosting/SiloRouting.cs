@@ -37,6 +37,14 @@ public static class SiloRouting
         }
 
         var full = Path.GetFullPath(target);
+
+        // a Silo executable always runs in a process of its own
+        if (Silo.Silx.SilxPackage.IsSilxPath(full))
+        {
+            if (!ProcessLauncher.Launch(full)) throw new InvalidOperationException("A new Silo process could not be started.");
+            App.Status("Running " + Path.GetFileName(full));
+            return null;
+        }
         if (OpenSilo.OpenSilos.Any(o => string.Equals(o.FilePath, full, StringComparison.OrdinalIgnoreCase)))
             return OpenSilo.OpenFile(new SiloFile(full)); // already open here: just activate it
 

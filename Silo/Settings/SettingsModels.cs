@@ -24,12 +24,8 @@ public sealed class AssembliesSettings
 /// <summary>Settings ▸ Silo Settings ▸ Branding: how the app presents itself while this Silo is open.</summary>
 public sealed class BrandingSettings
 {
-    /// <summary>The customizations that can be set, in the order they are listed.</summary>
-    public static IReadOnlyList<string> Keys { get; } =
-    [
-        "Application.Name", "Application.Icon", "Application.ShortName", "Application.UserKey", "Application.AutoReload",
-        "Application.WindowPosition", "Application.WindowState"
-    ];
+    /// <summary>The customizations that can be set, in the order they are listed (see <see cref="SiloBranding.Keys" />).</summary>
+    public static IReadOnlyList<string> Keys => SiloBranding.Keys.Select(k => k.Key).ToList();
 
     /// <summary>The value of each customization that was set; a key that is not here has the app's own value.</summary>
     public Dictionary<string, string> Values { get; set; } = new(StringComparer.OrdinalIgnoreCase);

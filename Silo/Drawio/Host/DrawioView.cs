@@ -175,6 +175,12 @@ public sealed partial class DrawioView : UserControl, IDisposable
     /// <summary>Raised when the person changes the diagram (the editor's autosave).</summary>
     public event EventHandler? DocumentChanged;
 
+    /// <summary>
+    ///     Raised when the person asks the editor to save (its Save button, or Save and Exit -- then the argument is true),
+    ///     after <see cref="DocumentChanged" />. Only shown when the options do not hide those buttons.
+    /// </summary>
+    public event EventHandler<bool>? SaveRequested;
+
     /// <summary>Raised when a cell link to a Silo construct is activated, after the registered handlers have had their turn.</summary>
     public event EventHandler<DiagramLink>? LinkActivated;
 
@@ -624,6 +630,7 @@ public sealed partial class DrawioView : UserControl, IDisposable
             case DrawioEvent.Save:
                 HandleDocumentEvent(m);
                 OnSave(m);
+                SaveRequested?.Invoke(this, m.Exit);
                 break;
 
             case DrawioEvent.Exit:

@@ -30,6 +30,7 @@ internal sealed class McpServerView : UserControl
     private readonly StackPanel _clients = new();
     private readonly TextBox    _endpoint = new() { IsReadOnly = true, Margin = new Thickness(0, 4, 0, 8) };
     private readonly TextBlock  _status = new() { FontWeight = FontWeights.SemiBold };
+    private readonly CheckBox   _allowChanges = new() { Content = "Let assistants change things (not only read)", Margin = new Thickness(0, 8, 0, 0) };
     private readonly Button     _toggle = new() { Padding = new Thickness(12, 3, 12, 3), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
 
     public McpServerView()
@@ -40,15 +41,24 @@ internal sealed class McpServerView : UserControl
         root.Children.Add(new TextBlock
                           {
                               TextWrapping = TextWrapping.Wrap,
-                              Text = "Lets an AI assistant look at the Silos you have open and what is in their connections (read only). " +
+                              Text = "Lets an AI assistant work with the Silos you have open: read what is in them and in their connections, and " +
+                                     "(when allowed below) make items, diagrams and connections, save and close Silos, run commands, tasks and sync jobs. " +
                                      "It listens on this computer only and wants a secret token that the assistants below are given through Silo itself."
                           });
+        root.Children.Add(_allowChanges);
         root.Children.Add(_toggle);
         root.Children.Add(new TextBlock { Text = "AI tools on this computer", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 16, 0, 4) });
         root.Children.Add(_clients);
         Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = root };
 
         _toggle.Click += (_, _) => Toggle();
+        _allowChanges.IsChecked =  McpServerSettings.Load().AllowChanges;
+        _allowChanges.Click     += (_, _) =>
+                                   {
+                                       var settings = McpServerSettings.Load();
+                                       settings.AllowChanges = _allowChanges.IsChecked == true;
+                                       settings.Save();
+                                   };
         McpHost.Current.StateChanged += (_, _) => Dispatcher.BeginInvoke(new Action(Refresh));
         Refresh();
     }

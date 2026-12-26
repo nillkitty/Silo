@@ -218,21 +218,14 @@ public static class EntitySchema
     }
 
     /// <summary>
-    ///     Creates the tables of every fixed entity that is missing (and adds columns an older build did not have). A Silo
-    ///     that has no syntax table yet
-    ///     -- a new one, or one made before syntaxes existed -- gets the predefined syntaxes (<see cref="SyntaxSeeds" />)
-    ///     added once, as the table is
-    ///     created, so deleting them later sticks; pass <paramref name="seed" /> false when the rows are about to be copied in
-    ///     from elsewhere.
+    ///     Creates the tables of every fixed entity that is missing (and adds columns an older build did not have). The
+    ///     syntax table starts empty: a predefined syntax is copied in only when the person agrees, the first time it is used
+    ///     (<see cref="Silo.Providers.Definitions.SyntaxOffer" />), or with Restore Defaults.
     /// </summary>
-    public static void EnsureFixedSchemas(SqliteConnection conn, SiloLayout? layout = null, bool seed = true)
+    public static void EnsureFixedSchemas(SqliteConnection conn, SiloLayout? layout = null)
     {
-        bool syntaxesAreNew = false;
         foreach (var info in _byType.Values.Where(i => i.SchemaKind == SchemaKind.Fixed))
         {
-            if (info.Type == typeof(MvSyntax) && !TableExists(conn, layout ?? SiloLayout.Archive, info.FixedAlias!, info.TableName))
-                syntaxesAreNew = true;
-
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = BuildCreateTableSql(info, info.FixedAlias!, layout);
@@ -252,34 +245,9 @@ public static class EntitySchema
                 Log.Warning(ex, "Could not bring the {table} table up to date", info.TableName);
             }
         }
-
-        if (seed && syntaxesAreNew) SeedSyntaxes(conn, layout ?? SiloLayout.Archive);
     }
 
-    private static bool TableExists(SqliteConnection conn, SiloLayout layout, string alias, string table)
-    {
-        // the simple layout keeps every table in 'main', prefixing the ones that belong to another database (see SiloLayout.Table)
-        bool      simple = layout.Format == SiloStorageFormat.Simple;
-        using var cmd    = conn.CreateCommand();
-        cmd.CommandText = $"SELECT 1 FROM [{(simple ? MainAlias : alias)}].sqlite_master WHERE type = 'table' AND name = @name LIMIT 1";
-        cmd.Parameters.AddWithValue("@name", simple && alias != MainAlias ? $"{alias}_{table}" : table);
-        return cmd.ExecuteScalar() is not null;
-    }
 
-    private static void SeedSyntaxes(SqliteConnection conn, SiloLayout layout)
-    {
-        try
-        {
-            using var tx    = conn.BeginTransaction();
-            int       added = SyntaxRows.InsertMissing(conn, tx, layout.Table(MetaverseAlias, nameof(MvSyntax)), SyntaxSeeds.Defaults);
-            tx.Commit();
-            Log.Debug("Seeded {count} predefined syntaxes", added);
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "Could not add the predefined syntaxes"); // Restore Defaults can add them later
-        }
-    }
 
     static EntitySchema()
     {

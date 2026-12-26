@@ -449,7 +449,7 @@ public sealed partial class SchemaLabSession : LabSession<SchemaDraft>, ILabLive
 
     public string? PullSyntax(string name)
     {
-        var rec = SchemaSilo.Syntaxes?.FindSyntax(name);
+        var rec = SchemaSilo.Syntaxes is { } syntaxes ? Silo.Providers.Definitions.SyntaxOffer.Resolve(syntaxes, name) : null;
         if (rec is null) return $"The Silo has no syntax called {name}.";
 
         return Pull(SchemaRecords.FromSyntax(rec));

@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -25,6 +25,9 @@
     -->
     <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.DisableStylusAndTouchSupport" Value="true" />
   </ItemGroup>
+		<ItemGroup>
+			<None Include="..\..\SiloWiki\Silo.wiki\**" Exclude="..\..\SiloWiki\Silo.wiki\.git\**" />
+		</ItemGroup>
   <ItemGroup>
     <PackageReference Include="DuckDB.NET.Data.Full" Version="1.5.6.1" />
     <PackageReference Include="easywindowsterminalcontrol" Version="1.0.38" />
@@ -110,6 +113,64 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Remove="..\..\SiloWiki\Silo.wiki\Images\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Remove="..\..\SiloWiki\Silo.wiki\Actions.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Adapters.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\App.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\AppView.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Authoring.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Authorization.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\AutoAdd.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\ChangeMonitoring.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Connection.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Connector.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Connectors.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Data.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Databases.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\DataTyping.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\DataView.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\DebugTools.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\DocView.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Extensions.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\FileTypes.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Flows.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\GenericUi.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\GlobalDb.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Home.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Interfaces.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Labs.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Mcp.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Metaverse.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\MetaverseDb.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Modes.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Namespaces.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Navigation.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Node.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Operators.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Panes.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Playgrounds.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Properties.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Scripting.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Silo.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\SiloUri.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\SQL.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\StubDb.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\TelefragStorage.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\TempDb.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Types.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\UniversalDb.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Uris.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\UserDesignLevel.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Values.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\Views.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\WorldDb.md" />
+    <None Remove="..\..\SiloWiki\Silo.wiki\XQL.md" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- SILO001: warns when an implementation of an interface marked [RequireRegistration] declares no registration attribute -->
     <ProjectReference Include="..\Silo.Analyzers\Silo.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
@@ -138,8 +199,7 @@
     does not fail with MSB3027 (file locked). It runs only once compiling has succeeded, so a broken build leaves Silo running. Copies running from anywhere else (an installed Silo, another
     output folder) are left alone. Opt out with -p:SiloStopRunning=false.
   -->
-  <UsingTask TaskName="SiloStopRunningTask" TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+  <UsingTask TaskName="SiloStopRunningTask" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
     <ParameterGroup>
       <OutDir ParameterType="System.String" Required="true" />
       <Name ParameterType="System.String" Required="true" />
@@ -150,7 +210,10 @@
       <Using Namespace="System.IO" />
       <Code Type="Fragment" Language="cs"><![CDATA[
         string dir = Path.GetFullPath(OutDir).TrimEnd('\\', '/');
-        foreach (Process p in Process.GetProcessesByName(Name))
+        // Silo.exe is listed as "Silo", but Silo.com (the console stub, e.g. an AI tool's "silo mcp" bridge) as "Silo.com"
+        var running = new System.Collections.Generic.List<Process>(Process.GetProcessesByName(Name));
+        running.AddRange(Process.GetProcessesByName(Name + ".com"));
+        foreach (Process p in running)
         {
             using (p)
             {
@@ -176,8 +239,7 @@
     </Task>
   </UsingTask>
 
-  <Target Name="SiloStopRunning" BeforeTargets="_CopyFilesMarkedCopyLocal;_CopyOutOfDateSourceItemsToOutputDirectory;CopyFilesToOutputDirectory"
-          Condition="'$(OS)' == 'Windows_NT' and '$(DesignTimeBuild)' != 'true' and '$(SiloStopRunning)' != 'false'">
+  <Target Name="SiloStopRunning" BeforeTargets="_CopyFilesMarkedCopyLocal;_CopyOutOfDateSourceItemsToOutputDirectory;CopyFilesToOutputDirectory" Condition="'$(OS)' == 'Windows_NT' and '$(DesignTimeBuild)' != 'true' and '$(SiloStopRunning)' != 'false'">
     <SiloStopRunningTask OutDir="$(MSBuildProjectDirectory)\$(OutDir)" Name="$(AssemblyName)" Condition="!$([System.IO.Path]::IsPathRooted('$(OutDir)'))" />
     <SiloStopRunningTask OutDir="$(OutDir)" Name="$(AssemblyName)" Condition="$([System.IO.Path]::IsPathRooted('$(OutDir)'))" />
   </Target>

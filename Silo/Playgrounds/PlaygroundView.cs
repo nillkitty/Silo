@@ -223,6 +223,7 @@ public sealed class PlaygroundView : Grid, IDocumentContent, IDocumentCloseGuard
         old.Stop();
         _kernel = new NotebookKernel { Timeout = automatic ? AutoRunLimit : null };
         if (Silo is not null) _kernel.Globals["silo"] = Silo;
+        _kernel.Globals["app"] = global::Silo.Scripting.SiloApi.Instance; // the whole app: Silos, items, commands, tools (see SiloApi)
         _ = Task.Run(async () =>
                      {
                          // let the old run end (it was asked to stop) before its state is thrown away under it

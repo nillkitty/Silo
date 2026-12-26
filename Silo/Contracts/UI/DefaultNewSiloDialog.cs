@@ -86,7 +86,7 @@ public class DefaultNewSiloDialog : INewSiloDialog
 
         private readonly TextBox _path = new() { VerticalContentAlignment = VerticalAlignment.Center };
         private readonly List<SiloTemplate> _templates;
-        private readonly ComboBox           _mode = new() { MinWidth = 120, ToolTip = "How the Silo presents itself; View ▸ Project Mode changes it later" };
+        private readonly ComboBox           _mode = new() { MinWidth = 120, ToolTip = "How the Silo presents itself; Silo ▸ Project Mode changes it later" };
         private readonly TextBlock _title = new() { FontSize = 20, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         private readonly Window _window;
 

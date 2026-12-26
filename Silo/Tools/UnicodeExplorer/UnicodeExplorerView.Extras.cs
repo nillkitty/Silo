@@ -49,13 +49,17 @@ public sealed partial class UnicodeExplorerView
     {
         var service = PaletteService.Current;
         service.Start();
-        bool anyTray = _tray.Count > 0;
+        bool anyTray = _trayBook.Pages.Any(p => p.Items.Count > 0);
+        bool paged   = _trayBook.Pages.Count(p => p.Items.Count > 0) > 1;
 
         yield return UiKit.Item("New Palette…", NewPalette, tip: "An empty palette window; right-click it to add characters");
         yield return UiKit.Item("Create Palette from Collection…", () => CreatePaletteFromCollection(false), anyTray,
-                                "A palette window with the characters of the collection (the selected ones, or all), the groups kept as the palette's groups");
-        yield return UiKit.Item("Create Palette from Collection Groups…", () => CreatePaletteFromCollection(true), _tray.Any(c => GlyphGroups.Clean(c.Group) is not null),
-                                "A palette window with a page for each group of the collection (the characters in none on a page called Ungrouped)");
+                                paged
+                                    ? "A palette window with a tab for each page of the collection, the groups kept as each tab's groups"
+                                    : "A palette window with the characters of the collection (the selected ones, or all), the groups kept as the palette's groups");
+        yield return UiKit.Item(paged ? "Create Palette from This Page's Groups…" : "Create Palette from Collection Groups…", () => CreatePaletteFromCollection(true),
+                                _tray.Any(c => GlyphGroups.Clean(c.Group) is not null),
+                                "A palette window with a tab for each group of the collection page shown (the characters in none on a tab called Ungrouped)");
         yield return UiKit.Rule();
 
         var open = new List<Control>();
@@ -124,13 +128,21 @@ public sealed partial class UnicodeExplorerView
 
     private void CreatePaletteFromCollection(bool pagePerGroup)
     {
-        // a palette of the groups takes the whole collection; the other, the selected characters or all
+        // a collection of several pages: a tab for each page
+        if (!pagePerGroup && _trayBook.Pages.Count(p => p.Items.Count > 0) > 1)
+        {
+            CreatePaletteFromPages();
+            return;
+        }
+
+        // a palette of the groups takes the whole page; the other, the selected characters or all
         var items = pagePerGroup ? _tray.ToList() : TrayTarget();
+        if (items.Count == 0 && !pagePerGroup) items = _trayBook.Pages.First(p => p.Items.Count > 0).Items.ToList(); // the one page with characters is not the one shown
         CreatePaletteFrom(items, pagePerGroup, "Palette");
     }
 
     /// <summary>Asks for a name and makes a palette of collected characters, keeping their groups.</summary>
-    private void CreatePaletteFrom(IReadOnlyList<CollectedCharacter> items, bool pagePerGroup, string suggestion)
+    private void CreatePaletteFrom(IReadOnlyList<CollectedCharacter> items, bool pagePerGroup, string suggestion, IEnumerable<string>? folded = null)
     {
         if (items.Count == 0)
         {
@@ -144,7 +156,7 @@ public sealed partial class UnicodeExplorerView
         if (name is null) return;
 
         PaletteService.Current.Start();
-        PaletteService.Current.CreateFromCollection(name, items, _trayFolded, pagePerGroup);
+        PaletteService.Current.CreateFromCollection(name, items, folded ?? _trayFolded, pagePerGroup);
     }
 
     /// <summary>The characters of a group of the collection (null: those in none).</summary>

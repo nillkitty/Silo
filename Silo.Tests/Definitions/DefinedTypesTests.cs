@@ -70,7 +70,9 @@ public class DefinedTypesTests
 
         public SyntaxRecord SaveSyntax(SyntaxRecord syntax)
         {
-            throw new NotSupportedException();
+            var saved = syntax with { Id = Items.Count + 1 };
+            Items.Add(saved);
+            return saved;
         }
 
         public bool DeleteSyntax(int id)
@@ -129,6 +131,39 @@ public class DefinedTypesTests
         Assert.That(DefinedTypes.LookupEnum(store, Look("enum",   "")),        Is.Null);
         Assert.That(DefinedTypes.LookupEnum(null,  Look("enum",   "Status")),  Is.Null); // no Silo / a store that cannot keep enums
         Assert.Throws<ArgumentNullException>(() => DefinedTypes.LookupEnum(store, null!));
+    }
+
+    [Test]
+    public void A_predefined_syntax_the_silo_lacks_is_copied_only_when_the_person_agrees_and_asked_once()
+    {
+        var asked = new List<string>();
+        var old   = SyntaxOffer.AskToCopy;
+        try
+        {
+            var declined = new FakeSyntaxes();
+            SyntaxOffer.AskToCopy = s => { asked.Add(s.Name); return false; };
+            var used = DefinedTypes.LookupSyntax(declined, Look("syntax", "Guid")) as DefinedSyntax;
+            DefinedTypes.LookupSyntax(declined, Look("syntax", "guid"));
+            Assert.That(used,           Is.Not.Null); // used as it is
+            Assert.That(declined.Items, Is.Empty);    // and not copied
+            Assert.That(asked,          Is.EqualTo(new[] { "Guid" }));
+
+            var agreed = new FakeSyntaxes();
+            SyntaxOffer.AskToCopy = _ => true;
+            var copied = DefinedTypes.LookupSyntax(agreed, Look("syntax", "jobj")) as DefinedSyntax;
+            Assert.That(copied!.Definition.Id,              Is.GreaterThan(0));
+            Assert.That(agreed.Items.Select(i => i.Name), Is.EqualTo(new[] { "JObject" }));
+
+            SyntaxOffer.AskToCopy = null; // nobody to ask: nothing is copied
+            var quiet = new FakeSyntaxes();
+            Assert.That(DefinedTypes.LookupSyntax(quiet, Look("syntax", "Timestamp")), Is.Not.Null);
+            Assert.That(quiet.Items,                                                    Is.Empty);
+            Assert.That(DefinedTypes.LookupSyntax(quiet, Look("syntax", "NoSuchThing")), Is.Null);
+        }
+        finally
+        {
+            SyntaxOffer.AskToCopy = old;
+        }
     }
 
     [Test]

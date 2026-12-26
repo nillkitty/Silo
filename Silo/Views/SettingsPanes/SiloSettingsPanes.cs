@@ -6,6 +6,7 @@ using Silo.Hotkeys;
 using Silo.Model;
 using Silo.Settings;
 using Silo.Providers.Format;
+using Silo.Ui.Windows;
 using Dialogs = Silo.Ui.Dialogs;
 using HotkeyDialog = Silo.Tools.UnicodeExplorer.HotkeyDialog;
 using KeyCaptureBox = Silo.Tools.UnicodeExplorer.KeyCaptureBox;
@@ -139,8 +140,16 @@ public sealed class BrandingPane() : SiloSettingsPane("Branding", SettingsAudien
         body.Children.Add(Note("The following branding customizations are available:"));
 
         var list = PairList(160, "Customization", "Value", 200);
-        foreach (string key in BrandingSettings.Keys)
-            list.Items.Add(new SettingsPair(key, s.Values.TryGetValue(key, out string? v) ? v : "(default)", key));
+        foreach (var key in SiloBranding.Keys)
+        {
+            string shown = s.Values.TryGetValue(key.Key, out string? v) && !string.IsNullOrWhiteSpace(v) ? Shown(key, v) : SiloBranding.Default;
+            list.Items.Add(new SettingsPair(key.Key, shown, key.Key));
+        }
+
+        list.ItemContainerStyle = new Style(typeof(ListViewItem));
+        list.ItemContainerStyle.Setters.Add(new Setter(ToolTipProperty, new System.Windows.Data.Binding("Tag") { Converter = new AboutConverter() }));
+        if (_selected is not null) list.SelectedItem = list.Items.OfType<SettingsPair>().FirstOrDefault(p => Equals(p.Tag, _selected));
+        list.SelectionChanged += (_, _) => _selected = (list.SelectedItem as SettingsPair)?.Tag as string;
         list.MouseDoubleClick += (_, _) => Configure(list);
 
         var box = Box("Customizations", SettingsAudience.Developer, list);
@@ -154,19 +163,89 @@ public sealed class BrandingPane() : SiloSettingsPane("Branding", SettingsAudien
                                       MakeButton("Reset", () => Reset(list), toolTip: "Give the selected customization (or, with none selected, all of them) the app's own value.")));
     }
 
+    private string? _selected;
+
+    /// <summary>How a stored value is listed: an icon by its key or file name, a toggle as On/Off.</summary>
+    private static string Shown(BrandingKey key, string value) => key.Kind switch
+                                                                  {
+                                                                      BrandingKind.Toggle => SiloBranding.IsOn(value) ? "On" : "Off",
+                                                                      BrandingKind.Icon when IconRef.Parse(value) is { Source: { } uri } =>
+                                                                          uri.IsFile ? System.IO.Path.GetFileName(uri.LocalPath) : uri.OriginalString,
+                                                                      _ => value
+                                                                  };
+
+    private sealed class AboutConverter : System.Windows.Data.IValueConverter
+    {
+        public object? Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture) =>
+            value is string key ? SiloBranding.Find(key)?.About : null;
+
+        public object ConvertBack(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture) => throw new NotSupportedException();
+    }
+
+    /// <summary>Sets the selected customization with the editor its kind needs: the icon picker, a list of choices, checked text.</summary>
     private void Configure(ListView list)
     {
-        if (list.SelectedItem is not SettingsPair { Tag: string key })
+        if (list.SelectedItem is not SettingsPair { Tag: string name } || SiloBranding.Find(name) is not { } key)
         {
             App.Alert("Choose a customization first.", "Branding");
             return;
         }
 
-        var    current = SiloSettings.Branding.Load().Values;
-        string initial = current.TryGetValue(key, out string? v) ? v : string.Empty;
-        if (PromptDialog.Ask("Branding", $"The value of {key} in this Silo:", "Set", initial) is not { } value) return;
+        string? current = SiloBranding.Value(key.Key);
+        string? value;
+        switch (key.Kind)
+        {
+            case BrandingKind.Icon:
+                if (!Toolbar.IconPickerWindow.Ask(Window.GetWindow(this), IconRef.Parse(current), true, out var icon, "Application Icon")) return;
+                value = icon?.ToString();
+                break;
 
-        SiloSettings.Branding.Update(s => s.Values[key] = value);
+            case BrandingKind.Toggle:
+                value = Prompts.Choose("Branding: " + key.Label, key.About,
+                                       [
+                                           new PromptChoice("true", "On"), new PromptChoice("false", "Off"),
+                                           new PromptChoice(SiloBranding.Default, "The app's own", "Off unless the app says otherwise")
+                                       ], current is null ? SiloBranding.Default : SiloBranding.IsOn(current) ? "true" : "false", ok: "Set");
+                if (value is null) return;
+                break;
+
+            case BrandingKind.Choice:
+                value = Prompts.Choose("Branding: " + key.Label, key.About,
+                                       key.Choices!.Select((c, i) => new PromptChoice(i == 0 ? SiloBranding.Default : c, c, i == 0 ? "The app's own behaviour" : null)),
+                                       current ?? SiloBranding.Default, ok: "Set");
+                if (value is null) return;
+                break;
+
+            default:
+                string? Check(string text) => key.Key == SiloBranding.UserKey && !SiloBranding.IsValidUserKey(text)
+                                                  ? "Use letters, digits, dots, dashes and underscores (no spaces), at most 128 characters: Contoso.Inventory."
+                                                  : null;
+
+                string? Preview(string text) => key.Key switch
+                                                {
+                                                    SiloBranding.Name or SiloBranding.ShortName => $"{ActiveSilo?.Name ?? "Document"} - {text}",
+                                                    _                                          => null
+                                                };
+
+                value = Prompts.Text("Branding: " + key.Label, key.About, current ?? string.Empty, Check,
+                                     "Leave it empty to use the app's own.", "Set", Preview, allowEmpty: true);
+                if (value is null) return;
+                break;
+        }
+
+        SiloSettings.Branding.Update(s =>
+                                     {
+                                         if (string.IsNullOrWhiteSpace(value) || value == SiloBranding.Default) s.Values.Remove(key.Key);
+                                         else s.Values[key.Key] = value;
+                                     });
+        Changed();
+    }
+
+    /// <summary>Shows a change at once: in the app (title, icon...) and in the list.</summary>
+    private void Changed()
+    {
+        SiloBranding.Apply();
+        SiloAutoReload.Follow(ActiveSilo);
         Rebuild();
     }
 
@@ -179,7 +258,7 @@ public sealed class BrandingPane() : SiloSettingsPane("Branding", SettingsAudien
         else
             return;
 
-        Rebuild();
+        Changed();
     }
 
     private void Load()
@@ -188,7 +267,7 @@ public sealed class BrandingPane() : SiloSettingsPane("Branding", SettingsAudien
 
         var loaded = JsonConvert.DeserializeObject<Dictionary<string, string>>(File.ReadAllText(path)) ??
                      throw new InvalidDataException("The file holds no customizations.");
-        var known = loaded.Where(p => BrandingSettings.Keys.Contains(p.Key, StringComparer.OrdinalIgnoreCase)).ToList();
+        var known = loaded.Where(p => SiloBranding.Find(p.Key) is not null).ToList();
         if (known.Count == 0) throw new InvalidDataException("The file holds none of the customizations this Silo knows.");
 
         SiloSettings.Branding.Update(s =>
@@ -196,7 +275,7 @@ public sealed class BrandingPane() : SiloSettingsPane("Branding", SettingsAudien
                                          s.Values.Clear();
                                          foreach (var (k, v) in known) s.Values[k] = v;
                                      });
-        Rebuild();
+        Changed();
     }
 
     private static void Save()

@@ -15,14 +15,27 @@ public enum LaunchMode
     Solo,
 
     /// <summary>A single-document process for a Silo that comes from a URL.</summary>
-    Remote
+    Remote,
+
+    /// <summary>
+    ///     <c>/DRAW</c>: only stand-alone draw.io windows (<c>DrawioDesktopWindow</c>), no main Silo window; the target, if
+    ///     any, is a diagram file. Never the stock instance; the process ends when its last window closes.
+    /// </summary>
+    Draw,
+
+    /// <summary>
+    ///     A <c>.silx</c> (Silo executable) being run: its own process, which does what the package says (see
+    ///     <c>Silx/SilxRuntime</c>) -- maybe no main window at all.
+    /// </summary>
+    Silx
 }
 
 /// <summary>What this process should do after startup.</summary>
 /// <param name="Mode">The kind of process this is.</param>
 /// <param name="Target">The path or URL to open once the window is up (null: start empty).</param>
 /// <param name="ServeRequests">Listen for open/activate requests from later launches (stock instance only).</param>
-public sealed record LaunchPlan(LaunchMode Mode, string? Target, bool ServeRequests);
+/// <param name="NoRun">For <see cref="LaunchMode.Silx" />: open the Silo inside without running anything (<c>/NORUN</c>).</param>
+public sealed record LaunchPlan(LaunchMode Mode, string? Target, bool ServeRequests, bool NoRun = false);
 
 /// <summary>
 ///     The startup decision, before any WPF is created. Implements the flowchart:
@@ -41,6 +54,18 @@ public static class StartupPlanner
     public static LaunchPlan? Plan(string[] args)
     {
         var a = LaunchArgs.Parse(args);
+
+        // a silo: address goes to the stock instance, which follows it (starting one if none is running)
+        if (LaunchArgs.IsSiloAddress(a.Target))
+        {
+            if (SingleInstance.TryBecomeStock()) return new LaunchPlan(LaunchMode.Stock, a.Target, true);
+            return SingleInstance.Send(a.Target) ? null : new LaunchPlan(LaunchMode.Stock, a.Target, false);
+        }
+
+        if (a.Target is not null && !a.IsUrl && Silo.Silx.SilxPackage.IsSilxPath(a.Target))
+            return new LaunchPlan(LaunchMode.Silx, Path.GetFullPath(a.Target), false, a.NoRun);
+
+        if (a.Draw) return new LaunchPlan(LaunchMode.Draw, a.Target is null || a.IsUrl ? null : Path.GetFullPath(a.Target), false);
 
         if (a.Target is null)
         {

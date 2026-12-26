@@ -1,13 +1,14 @@
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using Serilog;
-using Silo.Clipboarding;
 using Silo.Commanding;
-using Silo.Converters;
+using Silo.Design;
 using Silo.Drawio.Host;
-using Silo.Labs;
+using Silo.Model;
+using Silo.Projects;
 using Silo.Tabular;
 using Silo.Tasks;
-using Silo.TextEditing;
 using Silo.Toolbar;
 using Silo.Ui.Documents;
 using Silo.Ui.Panes;
@@ -22,23 +23,59 @@ public partial class MenuBar : Menu
     /// <summary>The longest a window's name is in a menu; a page's title can be a whole sentence.</summary>
     private const int WindowNameLimit = 40;
 
-    /// <summary>The items listing the pop-out windows in the View menu.</summary>
-    private readonly List<Control> _windowItems = [];
-
-    private MainWindow? Main => Window.GetWindow(this) as MainWindow;
-
     // ---- the menus made from the layout -------------------------------------------------------------
 
     /// <summary>The menus made from the layout (<see cref="MenuSettings" />), by id.</summary>
     private readonly Dictionary<string, MenuItem> _menus = [];
 
+    /// <summary>The items listing the pop-out windows in the View menu.</summary>
+    private readonly List<Control> _windowItems = [];
+
+    // ---- the menus of the active diagram pane -------------------------------------------------------
+
+    /// <summary>The Font menu, while a diagram pane is active (<see cref="DrawioView.Active" />).</summary>
+    private MenuItem? _fontMenu;
+
+    // ---- "Unsaved changes", right of the Help menu --------------------------------------------------
+
+    private MenuItem? _unsaved;
+    private OpenSilo? _watchedSilo;
+
+    private MainWindow? Main => Window.GetWindow(this) as MainWindow;
+
+    /// <summary>Red text that shows while the active Silo has unsaved changes; clicking it saves the Silo.</summary>
+    private MenuItem UnsavedItem
+    {
+        get
+        {
+            if (_unsaved is not null) return _unsaved;
+
+            var text = new TextBlock
+                       {
+                           Text       = "Unsaved changes", FontWeight = FontWeights.SemiBold,
+                           Foreground = new SolidColorBrush(Color.FromRgb(0xE5, 0x48, 0x4D))
+                       };
+            _unsaved = new MenuItem
+                       {
+                           Name   = "UnsavedMarker", Header = text, Visibility = Visibility.Collapsed, Cursor = Cursors.Hand,
+                           Margin = new Thickness(12, 0, 0, 0)
+                       };
+            _unsaved.Click += (_, _) => SaveActive();
+            return _unsaved;
+        }
+    }
+
     /// <summary>
-    ///     Makes the menu bar's menus from the layout: each is filled in from the groups it lists each time it opens, so what components add
-    ///     (<see cref="MenuCommands" />) and what the selection and the open Silo make available is always current. The View menu is the one made in XAML.
+    ///     Makes the menu bar's menus from the layout: each is filled in from the groups it lists each time it opens, so what
+    ///     components add
+    ///     (<see cref="MenuCommands" />) and what the selection and the open Silo make available is always current. The View
+    ///     menu is the one made in XAML.
     /// </summary>
     private void BuildMenus()
     {
-        var native = Items.OfType<MenuItem>().ToDictionary(m => m.Name, m => m);
+        var native = Items.OfType<MenuItem>()
+                          .Where(m => m.Name.Length > 0)
+                          .ToDictionary(m => m.Name, m => m); // the menus made here have no name
         Items.Clear();
         _menus.Clear();
 
@@ -61,14 +98,45 @@ public partial class MenuBar : Menu
 
         _fontMenu = null;
         RefreshDiagramMenus();
+
+        // the unsaved-changes marker stays the last thing on the bar, right of Help
+        Items.Add(UnsavedItem);
+        RefreshUnsaved();
     }
 
-    // ---- the menus of the active diagram pane -------------------------------------------------------
+    private void WatchActiveSilo()
+    {
+        if (_watchedSilo is not null) _watchedSilo.StateChanged -= OnSiloStateChanged;
+        _watchedSilo = App.Instance?.ActiveSilo;
+        if (_watchedSilo is not null) _watchedSilo.StateChanged += OnSiloStateChanged;
+        RefreshUnsaved();
+    }
 
-    /// <summary>The Font menu, while a diagram pane is active (<see cref="DrawioView.Active" />).</summary>
-    private MenuItem? _fontMenu;
+    private void OnSiloStateChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.InvokeAsync(RefreshUnsaved);
+    }
 
-    /// <summary>Adds the Font menu when a diagram pane becomes active (after the Diagram menu, else before Tools / Help), removes it when none is.</summary>
+    private void RefreshUnsaved()
+    {
+        var  item  = UnsavedItem;
+        bool dirty = _watchedSilo is { IsDirty: true };
+        item.Visibility = dirty ? Visibility.Visible : Visibility.Collapsed;
+        item.ToolTip    = dirty ? $"{_watchedSilo!.Name ?? "This Silo"} has changes that are not saved. Click to save it (Ctrl+S)." : null;
+    }
+
+    private void SaveActive()
+    {
+        if (App.Instance?.ActiveSilo is not { } silo) return;
+
+        ICommand save = silo.Commands.SaveSilo;
+        if (save.CanExecute(null)) save.Execute(null);
+    }
+
+    /// <summary>
+    ///     Adds the Font menu when a diagram pane becomes active (after the Diagram menu, else before Tools / Help),
+    ///     removes it when none is.
+    /// </summary>
     private void RefreshDiagramMenus()
     {
         bool want = DrawioView.Active is not null;
@@ -84,7 +152,9 @@ public partial class MenuBar : Menu
         _fontMenu = DrawioFontMenu.Create();
         int at = Items.Count;
         if (_menus.TryGetValue(MenuGroups.DiagramMenu, out var diagram) && Items.IndexOf(diagram) is >= 0 and var d) at = d + 1;
-        else if ((_menus.TryGetValue(MenuGroups.ToolsMenu, out var before) || _menus.TryGetValue(MenuGroups.HelpMenu, out before)) && Items.IndexOf(before) is >= 0 and var b) at = b;
+        else if ((_menus.TryGetValue(MenuGroups.ToolsMenu, out var before) || _menus.TryGetValue(MenuGroups.HelpMenu, out before)) &&
+                 Items.IndexOf(before) is >= 0 and var b) at = b;
+        if (_unsaved is not null && Items.IndexOf(_unsaved) is >= 0 and var u && u < at) at = u; // the marker stays last
         Items.Insert(at, _fontMenu);
     }
 
@@ -112,7 +182,40 @@ public partial class MenuBar : Menu
             menu.Items.Add(new MenuItem { Header = def.EmptyText ?? "(nothing here)", IsEnabled = false });
     }
 
-    /// <summary>Puts the layout's groups in the menu: each block, a separator between blocks that have entries, a block that is a submenu as one.</summary>
+    /// <summary>
+    ///     Puts the layout's groups in the menu: each block, a separator between blocks that have entries, a block that
+    ///     is a submenu as one.
+    /// </summary>
+    /// <summary>
+    ///     The Silo menu's entries, for the right-click menu of the Silo's own Explorer node (the menu bar and the node offer
+    ///     the
+    ///     same things). The New block is left out: the node's menu starts with its own New menu.
+    /// </summary>
+    public static IReadOnlyList<Control> SiloMenuEntries(MenuContext ctx)
+    {
+        var def = MenuSettings.Layout.Menus.FirstOrDefault(m => m.Id == MenuGroups.SiloMenu);
+        if (def is null) return [];
+
+        var trimmed = new MenuDef
+                      {
+                          Id       = def.Id, Header = def.Header,
+                          Sections = [.. def.Sections.Where(s => s.Group != MenuGroups.CreationList)]
+                      };
+        var holder = new MenuItem();
+        try
+        {
+            FillMenu(holder, trimmed, ctx);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Building the Silo menu for the Explorer failed");
+        }
+
+        var items = holder.Items.Cast<Control>().ToList();
+        holder.Items.Clear();
+        return items;
+    }
+
     internal static void FillMenu(MenuItem menu, MenuDef def, MenuContext ctx)
     {
         foreach (var section in def.Sections)
@@ -158,49 +261,50 @@ public partial class MenuBar : Menu
     ///     Refreshes the pane check marks from what is actually showing (a pane can be closed with its own X), and the
     ///     list of windows.
     /// </summary>
+    private void HideEmptyCounted_Click(object sender, RoutedEventArgs e)
+    {
+        AppDesignSettings.Instance.HideEmptyCountedFolders = HideEmptyCounted.IsChecked;
+    }
+
+    /// <summary>View > Show Enum Members: whether the Explorer lists an enum's values under it.</summary>
+    private void ShowEnumMembers_Click(object sender, RoutedEventArgs e)
+    {
+        AppDesignSettings.Instance.ShowEnumMembers = ShowEnumMembers.IsChecked;
+    }
+
     private void ViewMenu_SubmenuOpened(object sender, RoutedEventArgs e)
     {
         // nested submenus (Theme, User Level) raise this too, and it bubbles up here
         if (!ReferenceEquals(e.OriginalSource, sender) || Main is not { } main)
             return;
 
+        HideEmptyCounted.IsChecked = AppDesignSettings.Instance.HideEmptyCountedFolders;
+        ShowEnumMembers.IsChecked  = AppDesignSettings.Instance.ShowEnumMembers;
         ViewExplorer.IsChecked     = main.IsExplorerOpen;
         ViewProperties.IsChecked   = main.IsPropertiesOpen;
         ViewToolbox.IsChecked      = main.IsToolboxOpen;
         ViewProblems.IsChecked     = ProblemsTool.Current?.IsChecked ?? false;
-        ViewTasks.IsChecked        = TasksTool.Current?.IsChecked ?? false;
+        ViewTasks.IsChecked        = TasksTool.Current?.IsChecked    ?? false;
         ViewSelectedItem.IsChecked = main.IsSelectedItemOpen;
         ViewToolbar.IsChecked      = ToolbarSettings.Visible;
+        ViewTerminalPane.IsChecked = TerminalTool.Current?.IsChecked ?? false;
 
         // a panel the Silo's mode disables cannot be opened while it is on
-        var mode = Projects.ProjectModes.Active;
+        var mode = ProjectModes.Active;
         ViewExplorer.IsEnabled     = !mode.RoleOf(CommonPanel.Explorer).IsDisabled();
         ViewProperties.IsEnabled   = !mode.RoleOf(CommonPanel.Properties).IsDisabled();
         ViewToolbox.IsEnabled      = !mode.RoleOf(CommonPanel.Toolbox).IsDisabled();
         ViewProblems.IsEnabled     = !mode.RoleOf(CommonPanel.Problems).IsDisabled();
         ViewTasks.IsEnabled        = !mode.RoleOf(CommonPanel.Tasks).IsDisabled();
         ViewSelectedItem.IsEnabled = !mode.RoleOf(CommonPanel.Current).IsDisabled();
-        RefreshProjectModes(mode);
+        ViewTerminalPane.IsEnabled = !mode.RoleOf(CommonPanel.Terminal).IsDisabled();
 
         RefreshWindowItems();
     }
 
-    /// <summary>View > Project Mode: each mode, the Silo's checked; choosing one puts it on (choosing the one that is on puts its panels back).</summary>
-    private void RefreshProjectModes(SiloProjectMode active)
-    {
-        ViewProjectMode.Items.Clear();
-        ViewProjectMode.IsEnabled = App.Instance?.ActiveSilo is not null;
-        foreach (var mode in SiloProjectMode.All)
-        {
-            var item = new MenuItem { Header = "_" + mode.Name, IsCheckable = true, IsChecked = mode.Key == active.Key, ToolTip = mode.Description };
-            item.Click += (_, _) => Projects.ProjectModes.Choose(mode);
-            ViewProjectMode.Items.Add(item);
-        }
-    }
-
     private void Dashboard_Click(object sender, RoutedEventArgs e)
     {
-        Projects.DashboardView.Open();
+        DashboardView.Open();
     }
 
     /// <summary>Lists the tables that were popped out into windows, each with Show / Return to tab / Close.</summary>
@@ -298,6 +402,12 @@ public partial class MenuBar : Menu
             else if (tasks.IsChecked) tasks.Toggle();
             item.IsChecked = tasks.IsChecked;
         }
+        else if (ReferenceEquals(item, ViewTerminalPane))
+        {
+            if (TerminalTool.Current is not { } terminal) return;
+            if (item.IsChecked != terminal.IsChecked) TerminalTool.TogglePane();
+            item.IsChecked = terminal.IsChecked;
+        }
         else if (ReferenceEquals(item, ViewSelectedItem))
         {
             main.SetSelectedItemOpen(item.IsChecked);
@@ -319,11 +429,13 @@ public partial class MenuBar : Menu
     {
         InitializeComponent();
         BuildMenus();
-        MenuSettings.Changed += (_, _) => Dispatcher.InvokeAsync(BuildMenus);
+        MenuSettings.Changed     += (_, _) => Dispatcher.InvokeAsync(BuildMenus);
         DrawioView.ActiveChanged += (_, _) => Dispatcher.InvokeAsync(RefreshDiagramMenus);
+        if (App.Instance is { } app) app.ActiveSiloChanged += (_, _) => Dispatcher.InvokeAsync(WatchActiveSilo);
+        WatchActiveSilo();
 
         // MenuBar derives from Menu, and an implicit style only applies to its exact target type, so the themed Menu
-        // style (background, text colour) is asked for explicitly
+        // style (background, text color) is asked for explicitly
         SetResourceReference(StyleProperty, typeof(Menu));
     }
 }

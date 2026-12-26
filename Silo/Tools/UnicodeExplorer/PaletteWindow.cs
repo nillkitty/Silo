@@ -32,6 +32,7 @@ internal sealed class PaletteWindow : Window
     private const int    WmMoving       = 0x0216;
     private const double PanelPadding   = 4;  // the tile panel's margin on each side
     private const double TileMargin     = 1;  // each tile's margin on each side (UiKit.Cell)
+    private const double LabelHeight    = 14; // the caption under a tile's character, when labels are shown
 
     private readonly PaletteService    _service;
     private readonly PaletteDefinition _palette;
@@ -119,8 +120,14 @@ internal sealed class PaletteWindow : Window
         Rebuild();
     }
 
-    /// <summary>The distance from one tile to the next.</summary>
+    /// <summary>The distance from one tile to the next, across.</summary>
     private double Pitch => _palette.TileSize + 2 * TileMargin;
+
+    /// <summary>A tile's height: taller by a caption line when labels are shown.</summary>
+    private double TileHeight => _palette.TileSize + (_palette.ShowLabels ? LabelHeight : 0);
+
+    /// <summary>The distance from one tile to the next, down.</summary>
+    private double PitchY => TileHeight + 2 * TileMargin;
 
     internal PaletteDefinition Palette => _palette;
 
@@ -191,7 +198,7 @@ internal sealed class PaletteWindow : Window
         try
         {
             int columns = PaletteRules.Fit(ActualWidth - over.Width, Pitch);
-            int rows    = PaletteRules.Fit(ActualHeight - over.Height, Pitch);
+            int rows    = PaletteRules.Fit(ActualHeight - over.Height, PitchY);
             SetTiles(columns, rows, over);
         }
         finally
@@ -203,7 +210,7 @@ internal sealed class PaletteWindow : Window
     private void SetTiles(int columns, int rows, (double Width, double Height) over)
     {
         double width  = over.Width + columns * Pitch;
-        double height = over.Height + rows * Pitch;
+        double height = over.Height + rows * PitchY;
         if (Math.Abs(width - Width) > 0.5) Width = width;
         if (Math.Abs(height - Height) > 0.5) Height = height;
     }
@@ -213,9 +220,24 @@ internal sealed class PaletteWindow : Window
     {
         var over    = Overhead();
         int columns = over is { } o ? PaletteRules.Fit(ActualWidth - o.Width, Pitch) : 0;
-        int rows    = over is { } o2 ? PaletteRules.Fit(ActualHeight - o2.Height, Pitch) : 0;
+        int rows    = over is { } o2 ? PaletteRules.Fit(ActualHeight - o2.Height, PitchY) : 0;
 
         _palette.TileSize = Math.Clamp(Math.Round(size), PaletteRules.MinTileSize, PaletteRules.MaxTileSize);
+        Rebuild();
+        if (over is { } known && !_palette.SizeIsLocked()) SetTiles(columns, rows, known);
+        _service.Save();
+    }
+
+    /// <summary>Shows or hides the captions under the tiles, keeping the same number of columns and rows (the window grows or shrinks to fit).</summary>
+    internal void SetShowLabels(bool show)
+    {
+        if (_palette.ShowLabels == show) return;
+
+        var over    = Overhead();
+        int columns = over is { } o ? PaletteRules.Fit(ActualWidth - o.Width, Pitch) : 0;
+        int rows    = over is { } o2 ? PaletteRules.Fit(ActualHeight - o2.Height, PitchY) : 0;
+
+        _palette.ShowLabels = show;
         Rebuild();
         if (over is { } known && !_palette.SizeIsLocked()) SetTiles(columns, rows, known);
         _service.Save();
@@ -241,9 +263,9 @@ internal sealed class PaletteWindow : Window
             double scaleY = VisualTreeHelper.GetDpi(this).DpiScaleY;
 
             int columns = PaletteRules.Fit((rect.Right - rect.Left) / scale - over.Width, Pitch);
-            int rows    = PaletteRules.Fit((rect.Bottom - rect.Top) / scaleY - over.Height, Pitch);
+            int rows    = PaletteRules.Fit((rect.Bottom - rect.Top) / scaleY - over.Height, PitchY);
             int width   = (int)Math.Round((over.Width + columns * Pitch) * scale);
-            int height  = (int)Math.Round((over.Height + rows * Pitch) * scaleY);
+            int height  = (int)Math.Round((over.Height + rows * PitchY) * scaleY);
 
             int edge = wParam.ToInt32(); // 1 left, 2 right, 3 top, 4 top-left, 5 top-right, 6 bottom, 7 bottom-left, 8 bottom-right
             if (edge is 1 or 4 or 7) rect.Left = rect.Right - width;
@@ -278,7 +300,11 @@ internal sealed class PaletteWindow : Window
             string key       = run.Name ?? string.Empty;
             bool   collapsed = grouped && page.Collapsed.Contains(key);
             if (grouped)
-                _panel.Children.Add(GroupHeaders.Create(_scroll, run.Name ?? "Ungrouped", run.Count, collapsed, run.Start, () => _service.ToggleGroup(_palette, key), () => GroupMenu(run.Name)));
+            {
+                var header = GroupHeaders.Create(_scroll, run.Name ?? "Ungrouped", run.Count, collapsed, run.Start, () => _service.ToggleGroup(_palette, key), () => GroupMenu(run.Name));
+                WireHeaderDrag(header, run.Name);
+                _panel.Children.Add(header);
+            }
 
             if (collapsed) continue;
 
@@ -296,11 +322,58 @@ internal sealed class PaletteWindow : Window
         {
             yield return UiKit.Item("Rename Group…", () => _service.RenameGroup(_palette, group, this), editable);
             yield return UiKit.Item("Ungroup (keep the characters)", () => _service.Ungroup(_palette, group), editable);
-            yield return UiKit.Rule();
         }
+
+        yield return UiKit.Item(group is null ? "Delete These Characters…" : "Delete Group…", () => _service.DeleteGroup(_palette, group, this), editable,
+                                group is null ? "Take the characters that are in no group off this page" : "Take this group and its characters off this page");
+        yield return UiKit.Rule();
+
+        bool CanMove(GroupMove move) => editable && PaletteService.CanMoveGroup(_palette, group, move);
+        yield return UiKit.Item("Move First", () => _service.MoveGroup(_palette, group, GroupMove.First), CanMove(GroupMove.First), "Put this group before all the others");
+        yield return UiKit.Item("Move Up", () => _service.MoveGroup(_palette, group, GroupMove.Up), CanMove(GroupMove.Up), "Swap this group with the one before it");
+        yield return UiKit.Item("Move Down", () => _service.MoveGroup(_palette, group, GroupMove.Down), CanMove(GroupMove.Down), "Swap this group with the one after it");
+        yield return UiKit.Item("Move Last", () => _service.MoveGroup(_palette, group, GroupMove.Last), CanMove(GroupMove.Last), "Put this group after all the others");
+        yield return MoveToPageItems(group, editable);
+        yield return UiKit.Rule();
 
         yield return UiKit.Item("Fold All Groups", () => _service.SetAllGroupsFolded(_palette, true));
         yield return UiKit.Item("Unfold All Groups", () => _service.SetAllGroupsFolded(_palette, false));
+    }
+
+    /// <summary>The "Move to Page" submenu of a group's header: the palette's other pages, or a new one. A header can also be dragged onto a tab.</summary>
+    private MenuItem MoveToPageItems(string? group, bool editable)
+    {
+        var item = new MenuItem { Header = "Move to Page", IsEnabled = editable, ToolTip = "Move this group and its characters to another tab (or drag its header onto the tab)" };
+        for (int i = 0; i < _palette.Pages.Count; i++)
+        {
+            if (i == _palette.CurrentPage) continue;
+
+            int index = i;
+            item.Items.Add(new MenuItem { Header = _palette.Pages[i].Name.Replace("_", "__"), Command = new PickPage(() => _service.MoveGroupToPage(_palette, group, index)) });
+        }
+
+        if (item.Items.Count > 0) item.Items.Add(UiKit.Rule());
+        item.Items.Add(UiKit.Item("New Page…", () => _service.MoveGroupToNewPage(_palette, group, this), !_palette.TabsAreLocked()));
+        return item;
+    }
+
+    /// <summary>A group's header can be dragged onto a tab, which moves the group to that page (when tiles are not locked).</summary>
+    private void WireHeaderDrag(Border header, string? group)
+    {
+        Point? down = null;
+        header.PreviewMouseLeftButtonDown += (_, e) => down = e.GetPosition(this);
+        header.MouseMove += (_, e) =>
+                            {
+                                if (down is not { } start || e.LeftButton != MouseButtonState.Pressed || _palette.TilesAreLocked() || _palette.Pages.Count < 2) return;
+                                if (!GlyphDrag.FarEnough(start, e.GetPosition(this))) return;
+
+                                down = null;
+                                var data = new DataObject();
+                                data.SetData(GroupDragFormat, new GroupDrag(_palette, _palette.Page(), group), false);
+                                DragDrop.DoDragDrop(header, data, DragDropEffects.Move);
+                                e.Handled = true;
+                            };
+        header.MouseLeave += (_, _) => down = null;
     }
 
     /// <summary>The "Group" submenu of a tile: a new group, or one of the page's groups, or none.</summary>
@@ -335,8 +408,10 @@ internal sealed class PaletteWindow : Window
             int    index = i;
             int    value = page.CodePoints[i];
             string text  = new CodePoint(value).Text;
-            var    cell  = UiKit.Cell(text, Math.Round(_palette.TileSize * 0.5), _palette.TileSize, _palette.TileSize);
-            cell.ToolTip = new CodePoint(value).Hex;
+            string? label = page.LabelOf(value);
+            string? name  = CharacterName(value);
+            var    cell  = UiKit.Cell(text, Math.Round(_palette.TileSize * 0.5), _palette.TileSize, TileHeight, _palette.ShowLabels ? label ?? name ?? string.Empty : null);
+            cell.ToolTip = $"{new CodePoint(value).Hex}  {name}".TrimEnd() + (label is null ? string.Empty : $"\nLabel: {label}");
             if (_palette.ShowColors && colors.ColorOf is { } colorOf) UiKit.MarkCell(cell, colorOf(value), colors.Mode);
 
             cell.MouseEnter += (_, _) => UiKit.Paint(cell, false, hot: true);
@@ -366,12 +441,26 @@ internal sealed class PaletteWindow : Window
                                        {
                                            cell.ContextMenu!.Items.Clear();
                                            cell.ContextMenu.Items.Add(UiKit.Item($"Remove {new CodePoint(value).Hex}", () => _service.Remove(_palette, value), !_palette.TilesAreLocked()));
+                                           cell.ContextMenu.Items.Add(UiKit.Item("Label…", () => _service.Label(_palette, value), !_palette.TilesAreLocked(), "A label shown under the character when the palette shows labels"));
                                            cell.ContextMenu.Items.Add(GroupItems(value));
                                            cell.ContextMenu.Items.Add(UiKit.Rule());
                                            FillCommon(cell.ContextMenu);
                                        };
             GlyphDrag.SetIndex(cell, index);
             _panel.Children.Add(cell);
+        }
+    }
+
+    /// <summary>A character's Unicode name (null when the data has none or cannot be read).</summary>
+    private static string? CharacterName(int codePoint)
+    {
+        try
+        {
+            return UnicodeDatabase.Default.Get(codePoint).Name is { Length: > 0 } name ? name : null;
+        }
+        catch (Exception)
+        {
+            return null;
         }
     }
 
@@ -420,6 +509,8 @@ internal sealed class PaletteWindow : Window
             tab.DragOver += (_, e) =>
                             {
                                 if (e.Data.GetData(PageDragFormat) is PageDrag { } drag && ReferenceEquals(drag.Palette, _palette)) e.Effects = DragDropEffects.Move;
+                                else if (e.Data.GetData(GroupDragFormat) is GroupDrag { } moving)
+                                    e.Effects = ReferenceEquals(moving.Palette, _palette) && !ReferenceEquals(moving.Page, _palette.Pages[index]) ? DragDropEffects.Move : DragDropEffects.None;
                                 else if (GlyphDrag.Read(e.Data) is not null && index != _palette.CurrentPage)
                                 {
                                     _service.ShowPage(_palette, index);
@@ -432,6 +523,8 @@ internal sealed class PaletteWindow : Window
             tab.Drop += (_, e) =>
                         {
                             if (e.Data.GetData(PageDragFormat) is PageDrag { } drag && ReferenceEquals(drag.Palette, _palette)) _service.MovePage(_palette, drag.Index, index);
+                            else if (e.Data.GetData(GroupDragFormat) is GroupDrag { } moving && ReferenceEquals(moving.Palette, _palette) && ReferenceEquals(moving.Page, _palette.Page()))
+                                Dispatcher.BeginInvoke(() => _service.MoveGroupToPage(_palette, moving.Group, index)); // after the drag ends (the rebuild removes the header being dragged)
                             e.Handled = true;
                         };
 
@@ -449,6 +542,11 @@ internal sealed class PaletteWindow : Window
     private const string PageDragFormat = "Silo.PalettePage";
 
     private sealed record PageDrag(PaletteDefinition Palette, int Index);
+
+    private const string GroupDragFormat = "Silo.PaletteGroup";
+
+    /// <summary>A group's header being dragged (null group: the characters in no group), from the page it was on.</summary>
+    private sealed record GroupDrag(PaletteDefinition Palette, PalettePage Page, string? Group);
 
     // ---- dragging tiles ----------------------------------------------------------------------------------------------
 
@@ -470,7 +568,7 @@ internal sealed class PaletteWindow : Window
         else
         {
             e.Effects = ReferenceEquals(payload.Source, _palette.Page()) ? DragDropEffects.Move : DragDropEffects.Copy;
-            GlyphDrag.Mark(_panel, GlyphDrag.DropIndex(_panel, e.GetPosition(_panel), _palette.Page().CodePoints.Count));
+            GlyphDrag.Mark(_panel, GlyphDrag.Spot(_panel, e.GetPosition(_panel), _palette.Page().CodePoints.Count));
         }
 
         e.Handled = true;
@@ -523,6 +621,9 @@ internal sealed class PaletteWindow : Window
         menu.Items.Add(UiKit.Rule());
         menu.Items.Add(Toggle("Lock Palette", _palette.Locked, v => _palette.Locked = v,
                               "Stop changes to this palette (what is locked is chosen in Author mode: Ctrl+right-click)"));
+        var labels = new MenuItem { Header = "Show Labels", IsChecked = _palette.ShowLabels, ToolTip = "Show each character's label (or its name, when it has none) under it" };
+        labels.Click += (_, _) => SetShowLabels(!_palette.ShowLabels);
+        menu.Items.Add(labels);
         menu.Items.Add(Toggle("Always on Top", _palette.AlwaysOnTop, v => _palette.AlwaysOnTop = v));
         menu.Items.Add(Toggle("Keep on-screen", _palette.KeepOnScreen, v => _palette.KeepOnScreen = v));
         menu.Items.Add(Toggle("Show on repo load", _palette.ShowOnLoad, v => _palette.ShowOnLoad = v));
@@ -604,6 +705,7 @@ internal sealed class PaletteWindow : Window
             yield return DesignMenuItem.Separator();
 
             yield return DesignMenuItem.Toggle("Show glyph colors", DesignLevel.Author, () => P.ShowColors, v => { P.ShowColors = v; Changed(); });
+            yield return DesignMenuItem.Toggle("Show labels", DesignLevel.Author, () => P.ShowLabels, v => window.SetShowLabels(v));
             yield return DesignMenuItem.Toggle("Show in taskbar", DesignLevel.Author, () => P.ShowInTaskbar, v => { P.ShowInTaskbar = v; Changed(); });
             yield return DesignMenuItem.Toggle("Topmost", DesignLevel.Author, () => P.AlwaysOnTop, v => { P.AlwaysOnTop = v; Changed(); });
             yield return DesignMenuItem.Separator();

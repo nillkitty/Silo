@@ -113,6 +113,27 @@ For acting on the open diagram, `DrawioView` offers async methods such as `Plugi
 `PluginScrollToCellAsync`, `PluginSetCellAttributeAsync`, `PluginGetSelectionAsync`, `PluginAddStencilAsync` (custom
 shapes, used as `shape=<name>`), `GetXmlAsync`, `ExportAsync` and `FitAsync`.
 
+## Keys the plugin adds
+
+Besides the style slot keys (*Style slot keys* option), *Color nudge keys* step the selection's fill and/or line colour
+along R, G, B or A (fill/stroke opacity read as 0..255) by *Color nudge step* (0x10). Bindings are option text, one per
+entry: `fill.r+=Ctrl+Alt+R`, `line.a-=Alt+Shift+A`, `both.g+=...`. Defaults: fill on Ctrl+Alt(+Shift to lower), line on
+Alt(+Shift to lower). The plugin catches them in the capture phase, so they win over draw.io's own bindings.
+
+## Grid container — `childLayout=siloGrid`
+
+The *Grid* shape in the Silo sidebar section lays its children out in equal cells that wrap into rows, in child order. Children
+keep their size and are centred in their cell. Style keys: `gridSpacing` (between cells, 10), `gridPadding` (around the
+edge, below a swimlane title, 10), `gridColumns` (0 = as many as the width takes), `gridCellWidth` / `gridCellHeight` (0 = the
+largest child's), `gridFit` (1 = scale children to fill the cell, keeping aspect ratio), `resizeParent` (1). With one child
+selected, Up/Left and Down/Right move it one place earlier/later; dragging a child drops it into the cell under the pointer.
+
+## Stand-alone window
+
+`DrawioDesktopWindow` (Diagram > draw.io Window, `silo /DRAW [file]`) hosts a `DrawioView` with the `desktop` profile as a
+file editor like the draw.io desktop app. Its saves come from Silo's File menu and from draw.io's Save button, which
+`DrawioView.SaveRequested` reports.
+
 ## Storing diagrams — `IDiagramStore`
 
 A Silo can hold diagrams when its `IDatabaseProvider` implements `IDiagramStore` (`ListDiagrams`, `GetDiagram`,

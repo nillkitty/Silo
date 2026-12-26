@@ -72,6 +72,33 @@ public partial class OpenSilo : ModelBase
     public FileInfo? FileInfo => File is { } f ? new FileInfo(f.FilePath) : null;
     public string?   FilePath => FileInfo?.FullName;
 
+    [Toggle("Auto-publish to Silx", "silo.silx.autoPublish",
+            "Whether each save of the Silo also publishes it to its .silx (Silo > Publish to Silx... sets up how)", false)]
+    public bool AutoPublishSilx { get; set; }
+
+    [Preference("Silx publish settings", "silo.silx.settings",
+                "How Silo > Publish to Silx... and auto-publish build this Silo's .silx (JSON; edit it in the Publish to Silx dialog)")]
+    public string SilxSettingsJson { get; set; } = "";
+
+    /// <summary>How this Silo is published to a .silx; null until it is set up. Setting it stores it in the Silo.</summary>
+    public Silo.Silx.SilxPublishSettings? SilxSettings
+    {
+        get => Silo.Silx.SilxPublishSettings.FromJson(SilxSettingsJson);
+        set
+        {
+            SilxSettingsJson = value?.ToJson() ?? "";
+            SavePreferences();
+        }
+    }
+
+    /// <summary>Turns auto-publish on or off and stores that in the Silo.</summary>
+    public void SetAutoPublishSilx(bool on)
+    {
+        AutoPublishSilx = on;
+        SavePreferences();
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
     [Toggle("Foreground Reconnect", "silo.foregroundReconnect", "Whether to force all (re)connections to happen synchronously", false)]
     public bool ForegroundReconnect { get; set; }
 
@@ -379,6 +406,9 @@ public partial class OpenSilo : ModelBase
             StateChanged?.Invoke(this, EventArgs.Empty);
             Logger.Debug("Silo saved to {path}", FilePath);
             task.Succeed(null, 1, FileTasks.SizeOf(FilePath));
+
+            // the saved file is what the .silx is made from
+            if (AutoPublishSilx) _ = Silo.Silx.SilxPublisher.AutoPublishAsync(this);
         }
         catch (OperationCanceledException)
         {
@@ -560,6 +590,9 @@ public partial class OpenSilo : ModelBase
     /// </summary>
     public IConnection? NewConnection()
     {
+        // a dialog: shown on the UI thread, whichever thread asks (a notebook's code runs on another)
+        if (System.Windows.Application.Current?.Dispatcher is { } ui && !ui.CheckAccess()) return ui.Invoke(NewConnection);
+
         if (ConnectionWindow.Modal(this) is { } result) return AddConnection(result);
 
         App.Status("New connection cancelled");

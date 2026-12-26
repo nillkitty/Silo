@@ -96,6 +96,9 @@ public partial class MainWindow : Window, IWindowLayout
     /// <summary>What the terminal in the status bar runs (see <see cref="Silo.Ui.MainTerminal" />).</summary>
     private readonly Ui.MainTerminal _terminal = null!;
 
+    /// <summary>The window's Terminal: what runs a typed line (also for <see cref="Silo.Scripting.SiloApi.Do" />).</summary>
+    internal Ui.MainTerminal Terminal => _terminal;
+
     /// <summary>The selected document tab's content, when it adds items to the Edit menu (a table does); else null.</summary>
     public IEditContributor? ActiveEditContributor => Documents.SelectedContent as IEditContributor;
 
@@ -202,7 +205,8 @@ public partial class MainWindow : Window, IWindowLayout
         if (_watched is not null) _watched.StateChanged -= OnSiloStateChanged;
         _watched = App.ActiveSilo;
         if (_watched is not null) _watched.StateChanged += OnSiloStateChanged;
-        UpdateTitle();
+        SiloBranding.Apply(); // updates the title too
+        SiloAutoReload.Follow(_watched);
 
         // The window takes the arrangement the Silo remembers, but only the first Silo opened into a window gets to rearrange it
         // (a second Silo opened beside it does not move the window around); every Silo keeps what the window looked like when saved.
@@ -213,6 +217,13 @@ public partial class MainWindow : Window, IWindowLayout
             bool frameKept = MainWindowState.HasSaved;
             Dispatcher.BeginInvoke(new Action(() => WindowPlacements.Track(this, silo, WindowPlacements.Main, "silo:main", this, restore,
                                                                            false, !frameKept)), DispatcherPriority.Loaded);
+
+            // the Silo's branding may say where the window goes: after the remembered placement, for the first Silo only
+            if (restore)
+                Dispatcher.BeginInvoke(new Action(() =>
+                                                  {
+                                                      if (ReferenceEquals(App.ActiveSilo, silo)) SiloBranding.PlaceWindow(this);
+                                                  }), DispatcherPriority.ContextIdle);
 
             // once the layout is back: a Silo whose mode has a home (a notebook, the dashboard) opens it, unless tabs are already open
             if (_homesOpened.Add(silo))
@@ -254,11 +265,12 @@ public partial class MainWindow : Window, IWindowLayout
 
     private void UpdateTitle()
     {
-        string app = AppIdentity.AppName;
+        string app = AppIdentity.ShortAppName;
         string mode = App.Launch.Mode switch
                       {
                           LaunchMode.Solo   => " [Solo]",
                           LaunchMode.Remote => " [Remote]",
+                          LaunchMode.Silx   => " [Silx]",
                           _                 => ""
                       };
         string flags = _watched is { IsUnsynced: true } ? " (not uploaded)" : "";
@@ -1037,6 +1049,7 @@ public partial class MainWindow : Window, IWindowLayout
         _terminal                      = new Ui.MainTerminal(this);
         StatusStrip.Terminal.Terminal  = _terminal;
         InputBindings.Add(new KeyBinding(new DelegateCommand(_ => StatusStrip.Terminal.FocusInput()), Key.OemTilde, ModifierKeys.Control));
+        InputBindings.Add(new KeyBinding(new DelegateCommand(_ => Ui.TerminalTool.TogglePane()), Key.OemTilde, ModifierKeys.Control | ModifierKeys.Shift));
         ClipboardCommands.Install(this); // Edit > Cut / Copy / Paste, Ctrl+X / C / V, Escape ends a cut
 
         // Drag a .silo file (or a link to one) onto the window to open it: a Solo Silo or a URL then gets a process of its own.
@@ -1050,7 +1063,22 @@ public partial class MainWindow : Window, IWindowLayout
                                      WatchActiveSilo();
                                      QueueNavSync();
                                  };
+
+        // the active Silo's branding: its name in the title, its icon, its taskbar identity
+        _defaultIcon            =  Icon;
+        SiloBranding.Applied    += (_, _) => ApplyBranding();
+        SourceInitialized       += (_, _) => ApplyBranding();
         WatchActiveSilo();
+    }
+
+    private System.Windows.Media.ImageSource? _defaultIcon;
+
+    /// <summary>Shows the branding <see cref="SiloBranding.Apply" /> took in: the title, the window icon, the taskbar identity.</summary>
+    private void ApplyBranding()
+    {
+        UpdateTitle();
+        Icon = SiloBranding.WindowIcon(AppIdentity.Branding.AppIcon) ?? _defaultIcon;
+        SiloBranding.SetTaskbarIdentity(this, AppIdentity.Branding.UserKey);
     }
 
     /// <summary>

@@ -37,6 +37,8 @@ public static class StockMenus
         MenuCommands.AddEntries(MenuGroups.LabsList, LabEntries);
         MenuCommands.AddEntries(MenuGroups.ToolsList, ToolEntries);
         MenuCommands.AddEntries(MenuGroups.DiagramTools, DiagramToolEntries);
+        MenuCommands.AddEntries(MenuGroups.SiloOtherCmds, ProjectModeEntries);
+        MenuCommands.AddEntries(MenuGroups.SiloOtherCmds, SilxEntries);
     }
 
     /// <summary>The commands that never change.</summary>
@@ -71,7 +73,7 @@ public static class StockMenus
                                              Cert("silo.importcert.store", "From Cert _Store...", () => CertificateActions.ImportFromStore(), CertificateInfo.StoreIcon, "Certificates from a Windows certificate store"),
                                              Cert("silo.importcert.remote", "From Remote _URL/Host...", () => CertificateActions.ImportFromRemote(), "Network", "The certificate a server presents when a TLS connection is made to it"),
                                              Cert("silo.importcert.clipboard", "From _Clipboard", () => CertificateActions.ImportFromClipboard(), "TbPaste", "PEM text (or base64) on the clipboard")
-                                         ], null, CertificateInfo.CertificateIcon, "Keep certificates (public parts only) in the Silo") with { MenuGroup = MenuGroups.AddDataCmds });
+                                         ], null, CertificateInfo.CertificateIcon, "Keep certificates (public parts only) in the Silo") with { MenuGroup = MenuGroups.ImportList });
         list.Add(ProvidedCommand.Submenu("silo.installkey", "Install _Keypair",
                                          [
                                              Cert("silo.installkey.pfx", "From _PFX File...", () => CertificateActions.InstallFromPfx(), "TbOpen", "A certificate and its private key from a PKCS #12 file"),
@@ -100,7 +102,15 @@ public static class StockMenus
 
     private static IEnumerable<Control> ToolEntries(MenuContext ctx) => ToolItems(ctx, diagrams: false);
 
-    private static IEnumerable<Control> DiagramToolEntries(MenuContext ctx) => ToolItems(ctx, diagrams: true);
+    private static IEnumerable<Control> DiagramToolEntries(MenuContext ctx)
+    {
+        foreach (var item in ToolItems(ctx, diagrams: true)) yield return item;
+
+        // the stand-alone editor, like the draw.io desktop app (also: silo /DRAW)
+        var window = new MenuItem { Header = "draw.io _Window", ToolTip = "A separate draw.io window that opens and saves .drawio files" };
+        window.Click += (_, _) => DiagramActions.NewWindow();
+        yield return window;
+    }
 
     private static IEnumerable<Control> ToolItems(MenuContext ctx, bool diagrams)
     {
@@ -145,6 +155,82 @@ public static class StockMenus
             Log.Warning(ex, "Opening the recent Silo {Target} failed", entry.Target);
             App.Status($"Could not open {entry.Name}: {ex.Message}");
         }
+    }
+
+    // ---- Silo: the project mode (Contracts/Eng.cs, Projects/ProjectModes.cs); also on the Silo node's right-click menu
+
+    /// <summary>Silo > Project Mode: each mode, the Silo's checked; choosing one puts it on (choosing the one that is on puts its panels back).</summary>
+    private static IEnumerable<Control> ProjectModeEntries(MenuContext ctx)
+    {
+        var menu = new MenuItem
+                   {
+                       Header    = "Project _Mode",
+                       ToolTip   = "How the Silo presents itself: which panels are out, and what opens in the middle",
+                       IsEnabled = Active is not null
+                   };
+        var active = Projects.ProjectModes.Active;
+        foreach (var mode in SiloProjectMode.All)
+        {
+            var m    = mode;
+            var item = new MenuItem { Header = "_" + m.Name, IsCheckable = true, IsChecked = m.Key == active.Key, ToolTip = m.Description };
+            item.Click += (_, _) => Projects.ProjectModes.Choose(m);
+            menu.Items.Add(item);
+        }
+
+        yield return menu;
+    }
+
+    // ---- Silo: publishing to a Silo executable (.silx)
+
+    private static IEnumerable<Control> SilxEntries(MenuContext ctx)
+    {
+        var silo = Active;
+
+        var publish = new MenuItem
+                      {
+                          Header    = "_Publish to Silx...",
+                          ToolTip   = "Write this Silo into a .silx: a file that runs, opening the Silo and/or a lightbox, window or fullscreen experience",
+                          IsEnabled = silo?.FilePath is not null
+                      };
+        publish.Click += async (_, _) =>
+                         {
+                             if (silo is not null) await Silo.Silx.SilxPublisher.PublishInteractiveAsync(silo);
+                         };
+        yield return publish;
+
+        var auto = new MenuItem
+                   {
+                       Header      = "Auto-p_ublish to Silx",
+                       ToolTip     = "Publish to the .silx again each time the Silo is saved",
+                       IsCheckable = true,
+                       IsChecked   = silo?.AutoPublishSilx == true,
+                       IsEnabled   = silo?.FilePath is not null
+                   };
+        auto.Click += (_, _) =>
+                      {
+                          if (silo is null) return;
+
+                          bool on = !silo.AutoPublishSilx;
+                          if (on && silo.SilxSettings is null)
+                          {
+                              // nothing set up yet: set it up first (the dialog's Publish also publishes once)
+                              _ = SetUpThenEnableAsync(silo);
+                              return;
+                          }
+
+                          silo.SetAutoPublishSilx(on);
+                          App.Status(on ? $"{silo.Name} is published to Silx each time it is saved" : "Auto-publish to Silx is off");
+                      };
+        yield return auto;
+    }
+
+    private static async Task SetUpThenEnableAsync(OpenSilo silo)
+    {
+        await Silo.Silx.SilxPublisher.PublishInteractiveAsync(silo);
+        if (silo.SilxSettings is null) return; // cancelled
+
+        silo.SetAutoPublishSilx(true);
+        App.Status($"{silo.Name} is published to Silx each time it is saved");
     }
 
     // ---- Diagram: the Silo's diagrams

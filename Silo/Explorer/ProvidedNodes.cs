@@ -61,6 +61,7 @@ public static class ProvidedNodes
                                        NodeViews.Build(self!)
                                : null,
                        ExpandByDefault = source.IsExpanded,
+                       CollapseOnOpen  = Silo.Connectors.StarterNodes.IsGroup(source.Uri),
                        Stamp = source.Children.Count +
                                (lazy ? "?" : string.Empty),
                        Details = () => DetailsOf(source, kind),
@@ -126,12 +127,39 @@ public static class ProvidedNodes
     {
         if (!source.ChildrenLoaded || Application.Current?.Dispatcher is not { } dispatcher) return;
 
+        // ahead of the rebuild the change of the source queues (at Background): once the children are in place that rebuild finds
+        // nothing new and leaves the tree alone
         dispatcher.BeginInvoke(new Action(() =>
                                           {
-                                              if (watch.Latest is { } weak && weak.TryGetTarget(out var shown) &&
-                                                  shown.Children.Any(c => c.Kind == "Placeholder"))
-                                                  shown.RebuildTree?.Invoke();
-                                          }), DispatcherPriority.Background);
+                                              if (watch.Latest is { } weak && weak.TryGetTarget(out var shown) && source.ChildrenLoaded)
+                                                  Splice(source, shown);
+                                          }), DispatcherPriority.Normal);
+    }
+
+    /// <summary>
+    ///     Puts the children <paramref name="source" /> has read under the Explorer node showing it, in place of its "Loading..." entry (or
+    ///     what it showed before), so only that node changes on screen. The nodes are made just as a rebuild of the tree would make them
+    ///     (same keys and stamps), so the rebuild that follows sees nothing to change.
+    /// </summary>
+    private static void Splice(SiloNode source, ExplorerNode shown)
+    {
+        if (shown.ChildrenSpliced is not { } spliced)
+        {
+            if (shown.Children.Any(c => c.Kind == "Placeholder")) shown.RebuildTree?.Invoke();
+            return;
+        }
+
+        var seen     = new HashSet<string>(StringComparer.Ordinal);
+        var children = source.Children.ToList();
+        var made     = new List<ExplorerNode>(children.Count);
+        for (int i = 0; i < children.Count; i++)
+            made.Add(Adapt(children[i], shown.Key, i, seen));
+
+        shown.Children.Clear();
+        foreach (var child in made) shown.Children.Add(child);
+        shown.Stamp = source.Children.Count.ToString();
+        shown.LinkParents();
+        spliced(shown);
     }
 
     /// <summary>
@@ -242,6 +270,43 @@ public static class ProvidedNodes
                                                                     if (c.BuildWindow() is { } window) window.Show();
                                                                 });
                 break;
+        }
+
+        // every connection of the Silo can be taken out of it, whatever its kind and whether or not it is connected
+        if (App.Instance?.ActiveSilo is { } silo && ConnectionOf(silo, source) is { } connection)
+            yield return new ExplorerAction("_Remove Connection...", () => RemoveConnection(silo, connection), "TbDelete", true,
+                                            "Takes this connection out of the Silo (nothing it points at is deleted)");
+    }
+
+    /// <summary>The Silo's connection that <paramref name="source" /> is the node of (its model, or its node), or null.</summary>
+    private static IConnection? ConnectionOf(OpenSilo silo, SiloNode source)
+    {
+        foreach (var c in silo.Connections)
+            if (ReferenceEquals(c, source.DataContext) || ReferenceEquals(c.Node, source))
+                return c;
+
+        return null;
+    }
+
+    private static void RemoveConnection(OpenSilo silo, IConnection connection)
+    {
+        string name = connection.DisplayText is { Length: > 0 } text ? text : connection.Node?.Text ?? "this connection";
+        var (button, _) = Silo.Ui.Windows.PromptDialog.Show("Remove Connection", $"Remove \"{name}\" from the Silo? Nothing it points at is deleted.", ["_Remove", "Cancel"]);
+        if (button != 0) return;
+
+        _ = RemoveAsync();
+
+        async Task RemoveAsync()
+        {
+            try
+            {
+                await silo.RemoveConnectionAsync(connection);
+            }
+            catch (Exception ex)
+            {
+                Serilog.Log.Warning(ex, "Removing the connection {Name} failed", name);
+                App.Status($"{name} could not be removed: {ex.Message}");
+            }
         }
     }
 }

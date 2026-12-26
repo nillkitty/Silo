@@ -4,8 +4,8 @@
              xmlns:local="clr-namespace:Silo"
              xmlns:design="clr-namespace:Silo.Design"
              xmlns:sys="clr-namespace:System;assembly=System.Runtime"
-             xmlns:converters="clr-namespace:Silo.Converters"
-             StartupUri="/Ui/Windows/MainWindow.xaml">
+             xmlns:converters="clr-namespace:Silo.Converters">
+    <!-- No StartupUri: App.OnStartup sets it (to MainWindow), except for a /DRAW launch, which shows only a draw.io window. -->
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>

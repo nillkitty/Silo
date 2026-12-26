@@ -23,11 +23,13 @@ Create your own personal view of the data around you,  or publish a turnkey view
 * **Visualization**
 	* Create interactive diagrams, network maps, org charts that update as your data sources update.
 	* Create dashboards by assembling multiple views of relevant data in panels
+	* Draw in a stand-alone draw.io window that opens and saves `.drawio` files like the desktop app (`silo /DRAW [file]`)
 * **Analytics**
 	* Find outliers, anamolies, missing data, duplicate records, and mismatched relations automatically
 	* Use AI to summarize, sanitize, interpret, augment, or synthesize data.
 * **Authoring**
 	* Package any set of functionality up as a **template** (to build new Silos from) or a **bundle** (to be imported into an existing Silo).
+	* Publish a Silo as a **Silx** (`.silx`, Silo > Publish to Silx...): one file that runs, opening the Silo and/or a lightbox demo, a window or a fullscreen 2D game, optionally with its own code (which runs only once the person trusts the file). Auto-publish keeps it current on every save.
 	* When you're ready to work on something new, hand off the entire Silo to a new user, choosing what (credentials, keys) they keep and what they'll need to supply
 * **Ecosystem**
 	* Create an Exchange to publish and subscribe to peer Silo users' data types, views, sources, and processing offerings.

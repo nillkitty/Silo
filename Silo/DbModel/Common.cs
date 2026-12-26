@@ -1,4 +1,5 @@
 ﻿using Silo.DbModel.Global;
+using Silo.Parsing;
 
 namespace Silo.DbModel;
 
@@ -58,6 +59,11 @@ public class Header
 /// </summary>
 public class Placeholder
 {
+    /// <summary>
+    ///     The arity of the values solicited for to replace the placeholder
+    /// </summary>
+    public Arity Arity { get; set; }
+
     /// <summary>
     ///     Can be a placeholder instance, placeholder name, or array of any of those
     /// </summary>

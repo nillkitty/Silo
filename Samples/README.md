@@ -20,5 +20,11 @@ Small files in the formats Silo reads, for trying formats out and for the format
 | | `files.squashfs` | The files in a SquashFS image |
 | | `settings.hiv` | A registry hive with string, number, multi-string, expandable, binary and QWORD values |
 
+`Silx/` is hand-written, not generated:
+
+| Folder | Files | What they show |
+|---|---|---|
+| `Silx/orb-catcher/` | `index.html` | A small 2D canvas game to publish as a Silx experience (Silo > Publish to Silx..., Show: Fullscreen, Content folder: this folder); uses `window.silx` |
+
 Some table samples need a DuckDB extension to make (Excel, Avro, Arrow, spatial); a sample that could not be made is
 left out, and its test is skipped.

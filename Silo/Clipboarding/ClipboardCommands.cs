@@ -25,6 +25,7 @@ public static class ClipboardCommands
         target.CommandBindings.Add(Bind(ApplicationCommands.Cut, Kind.Cut));
         target.CommandBindings.Add(Bind(ApplicationCommands.Paste, Kind.Paste));
         target.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(OnPreviewKeyDown));
+        ClipboardFocus.WatchKeys();
     }
 
     /// <summary>

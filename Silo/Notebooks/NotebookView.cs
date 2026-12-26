@@ -1,4 +1,5 @@
-using System.Windows.Controls;
+﻿using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using ICSharpCode.AvalonEdit;
@@ -17,8 +18,9 @@ namespace Silo.Notebooks;
 ///     (<see cref="CodeAssist" />). <c>expr.*</c> on a cell's last line shows what <c>expr</c> is made of.
 /// </summary>
 /// <remarks>
-///     Keys, as in Jupyter: Shift+Enter runs the cell and moves to the next (adding one at the end), Ctrl+Enter runs it and stays,
-///     Alt+Enter runs it and adds one below; Esc leaves a Markdown cell's text; Ctrl+Space completes. Ctrl+S saves. Runs wait their turn:
+///     Keys: Shift+Enter (or Alt+Enter, or ▶) moves the caret to a fresh cell under the cell, then runs it, so the caret never sits over
+///     the response; Ctrl+Enter runs it and stays. Esc leaves a Markdown cell's text; Ctrl+Space completes; Ctrl+V pastes a picture
+///     too (<see cref="CellView" />). Ctrl+S saves. Runs wait their turn:
 ///     Run All while a cell runs queues after it, and Stop ends what runs and what waits.
 /// </remarks>
 public sealed class NotebookView : DockPanel, IDocumentContent, IDocumentCloseGuard
@@ -30,7 +32,9 @@ public sealed class NotebookView : DockPanel, IDocumentContent, IDocumentCloseGu
     private readonly TextBlock      _status   = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
     private readonly ComboBox       _language = new() { MinWidth = 110, Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly ComboBox       _motif    = new() { MinWidth = 120, Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-    private readonly CheckBox       _ghost    = new() { Content = "Ghostwriter", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 4, 0) };
+    private readonly ComboBox       _codeFont     = new() { Width = 150, Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly ComboBox       _responseFont = new() { Width = 150, Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly CheckBox       _ghost    = new(){ Content = "Ghostwriter", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 4, 0) };
     private readonly SemaphoreSlim  _turn     = new(1, 1);
     private          NotebookSource _source;
     private          Notebook       _notebook;
@@ -54,8 +58,9 @@ public sealed class NotebookView : DockPanel, IDocumentContent, IDocumentCloseGu
         _runs = _notebook.Cells.Max(c => c.ExecutionCount) ?? 0;
         // the cells can reach the Silo they are in (silo / $silo)
         if ((source.Silo ?? App.Instance?.ActiveSilo) is { } silo) _kernel.Globals["silo"] = silo;
+        _kernel.Globals["app"] = global::Silo.Scripting.SiloApi.Instance; // the whole app: Silos, items, commands, tools (see SiloApi)
 
-        Style = new NotebookStyle(NotebookMotif.Find(_notebook.Motif), _notebook.Ghostwriter);
+        Style = new NotebookStyle(NotebookMotif.Find(_notebook.Motif), _notebook.Ghostwriter, _notebook.CodeFont, _notebook.ResponseFont, _notebook.ResponseBold);
         this.SetResourceReference(BackgroundProperty, "Theme.Background");
         LastChildFill = true;
 
@@ -145,7 +150,7 @@ public sealed class NotebookView : DockPanel, IDocumentContent, IDocumentCloseGu
         foreach (var view in CellViews) view.Commit();
         _notebook.Motif       = motif.Key;
         _notebook.Ghostwriter = ghostwriter;
-        Style                 = new NotebookStyle(motif, ghostwriter);
+        Style                 = new NotebookStyle(motif, ghostwriter, _notebook.CodeFont, _notebook.ResponseFont, _notebook.ResponseBold);
         _paper.Style          = Style;
         Fill();
         if (changed) Changed();
@@ -254,6 +259,26 @@ public sealed class NotebookView : DockPanel, IDocumentContent, IDocumentCloseGu
         _ghost.ToolTip   = "Write responses out as if by hand";
         _ghost.Click    += (_, _) => ChangeStyle(NotebookMotif.Find(Style.Motif.Key), _ghost.IsChecked == true);
         bar.Children.Add(_ghost);
+
+        bar.Children.Add(Label("You write in"));
+        FillFonts(_codeFont, "Usual (Cascadia Mono)", _notebook.CodeFont);
+        _codeFont.ToolTip = "The font you write code and text in, whatever the paper";
+        _codeFont.SelectionChanged += (_, _) => ChangeFont(_codeFont, f => _notebook.CodeFont = f, _notebook.CodeFont);
+        bar.Children.Add(_codeFont);
+
+        bar.Children.Add(Label("Silo writes in"));
+        FillFonts(_responseFont, "The paper's hand", _notebook.ResponseFont);
+        _responseFont.ToolTip = "The font responses are written in, whatever the paper";
+        _responseFont.SelectionChanged += (_, _) => ChangeFont(_responseFont, f => _notebook.ResponseFont = f, _notebook.ResponseFont);
+        bar.Children.Add(_responseFont);
+
+        var bold = new ToggleButton { Content = "B", FontWeight = FontWeights.Bold, IsChecked = _notebook.ResponseBold, Width = 24, MinHeight = 24, Margin = new Thickness(4, 0, 0, 0), ToolTip = "Write responses in bold" };
+        bold.Click += (_, _) =>
+                      {
+                          _notebook.ResponseBold = bold.IsChecked == true;
+                          ChangeStyle(NotebookMotif.Find(_notebook.Motif), Style.Ghostwriter);
+                      };
+        bar.Children.Add(bold);
         bar.Children.Add(Gap());
 
         bar.Children.Add(Button("Save", "Save the notebook (Ctrl+S)", () => Save()));
@@ -268,11 +293,29 @@ public sealed class NotebookView : DockPanel, IDocumentContent, IDocumentCloseGu
         return border;
     }
 
+    /// <summary>A font box: first the one the paper (or the app) would use, then every installed font, each shown in itself.</summary>
+    private static void FillFonts(ComboBox box, string usual, string? chosen)
+    {
+        box.Items.Add(new ComboBoxItem { Content = usual, FontStyle = FontStyles.Italic });
+        foreach (string font in NotebookStyle.InstalledFonts) box.Items.Add(new ComboBoxItem { Content = font, Tag = font, FontFamily = new FontFamily(font) });
+        if (chosen is not null && !NotebookStyle.InstalledFonts.Contains(chosen, StringComparer.OrdinalIgnoreCase))
+            box.Items.Add(new ComboBoxItem { Content = chosen + " (not installed)", Tag = chosen });
+        box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(i => string.Equals(i.Tag as string, chosen, StringComparison.OrdinalIgnoreCase)) ?? box.Items[0];
+    }
+
+    private void ChangeFont(ComboBox box, Action<string?> set, string? was)
+    {
+        string? font = (box.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (string.Equals(font, was, StringComparison.OrdinalIgnoreCase)) return;
+        set(font);
+        ChangeStyle(NotebookMotif.Find(_notebook.Motif), Style.Ghostwriter);
+    }
+
     private static TextBlock Label(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
 
     internal static Button Button(string text, string tip, Action click)
     {
-        var button = new Button { Content = text, ToolTip = tip, Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 0, 4, 0), MinHeight = 24 };
+        var button = new Button { Content = text, ToolTip = tip, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 4, 0), MinHeight = 30, FontSize = 14 };
         button.Click += (_, _) => click();
         return button;
     }
@@ -324,15 +367,25 @@ public sealed class NotebookView : DockPanel, IDocumentContent, IDocumentCloseGu
 
     internal int IndexOf(CellView view) => _notebook.Cells.IndexOf(view.Cell);
 
-    /// <summary>The cell after <paramref name="view" />; with <paramref name="orAdd" />, a new code cell when it is the last.</summary>
-    internal CellView? Next(CellView view, bool orAdd)
+    /// <summary>
+    ///     The cell to write in after <paramref name="view" /> runs: the next one when it is an empty code cell, otherwise a new code
+    ///     cell (in the same language) put right after it.
+    /// </summary>
+    internal CellView WriteNext(CellView view)
     {
         int index = IndexOf(view);
-        if (index + 1 < _notebook.Cells.Count) return CellViews.ElementAt(index + 1);
-        if (!orAdd) return null;
+        if (CellViews.ElementAtOrDefault(index + 1) is { Cell: { Kind: CellKind.Code, Outputs.Count: 0 } next } nextView && string.IsNullOrWhiteSpace(next.Source)) return nextView;
 
-        Insert(index + 1, new NotebookCell(CellKind.Code));
+        Insert(index + 1, new NotebookCell(CellKind.Code, language: view.Cell.Kind == CellKind.Code ? view.Cell.Language : null));
         return CellViews.ElementAt(index + 1);
+    }
+
+    /// <summary>Shows the controls of one cell only: the one under the mouse, else the one being written in.</summary>
+    internal void UpdateChrome()
+    {
+        var views = CellViews.ToList();
+        var shown = views.FirstOrDefault(v => v.IsMouseOver) ?? views.FirstOrDefault(v => v.IsKeyboardFocusWithin);
+        foreach (var view in views) view.ShowChrome(view == shown);
     }
 
     /// <summary>Something in the notebook changed: it needs saving.</summary>
@@ -597,7 +650,7 @@ internal sealed class CellView : Grid
     private readonly TextBlock    _timing;
     private readonly Button       _run;
     private readonly FrameworkElement _chrome;
-    private readonly ComboBox     _language = new() { MinWidth = 130, FontSize = 12.5, Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 6, 0) };
+    private readonly ComboBox     _language = new() { MinWidth = 150, FontSize = 14, Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 0, 6, 0) };
     private          CodeAssist?  _assist;
     private          bool         _editingText;
     private          bool         _selecting;
@@ -656,13 +709,14 @@ internal sealed class CellView : Grid
         _timing = new TextBlock { FontSize = 10, Foreground = muted, Height = lh, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 14, 0), Visibility = Visibility.Collapsed };
         _run    = new Button
                   {
-                      Content = "▶", ToolTip = "Run the cell (Shift+Enter runs it and goes to the next)", Width = 22, Height = Math.Min(20, lh), Padding = new Thickness(0),
-                      FontSize = 10, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 12, 0), Visibility = Visibility.Hidden
+                      Content = "▶", ToolTip = "Run the cell and write on in the next (Shift+Enter; Ctrl+Enter runs it and stays)", Width = 32, Height = Math.Min(30, lh * 2 - 2),
+                      Padding = new Thickness(0), FontSize = 15, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+                      Margin = new Thickness(0, 0, 10, 0), Visibility = Visibility.Hidden
                   };
-        _run.Click += (_, _) => _ = _owner.RunAsync(this);
+        _run.Click += (_, _) => Run(advance: true);
         var gutter = new StackPanel();
         gutter.Children.Add(_count);
-        gutter.Children.Add(new Border { Height = lh, Child = _run }); // a whole line, so the gutter keeps to the lines
+        gutter.Children.Add(new Border { Height = lh * 2, Child = _run }); // whole lines, so the gutter keeps to the lines
         gutter.Children.Add(_timing);
         Children.Add(gutter);
 
@@ -682,9 +736,10 @@ internal sealed class CellView : Grid
                                          {
                                              if (e.ClickCount == 2) EditText();
                                          };
-        MouseEnter += (_, _) => Hover(true);
-        MouseLeave += (_, _) => Hover(false);
-        IsKeyboardFocusWithinChanged += (_, _) => Hover(IsMouseOver);
+        MouseEnter += (_, _) => _owner.UpdateChrome();
+        MouseLeave += (_, _) => _owner.UpdateChrome();
+        IsKeyboardFocusWithinChanged += (_, _) => _owner.UpdateChrome();
+        CommandManager.AddPreviewExecutedHandler(_editor.TextArea, OnPasting);
 
         _output.AddRange(cell.Outputs);
         ShowCount();
@@ -693,9 +748,9 @@ internal sealed class CellView : Grid
 
     public NotebookCell Cell { get; }
 
-    private void Hover(bool over)
+    /// <summary>Shows or hides the cell's controls (the notebook shows one cell's at a time: <see cref="NotebookView.UpdateChrome" />).</summary>
+    internal void ShowChrome(bool show)
     {
-        bool show = over || IsKeyboardFocusWithin;
         _chrome.Visibility = show ? Visibility.Visible : Visibility.Hidden;
         _run.Visibility    = show && Cell.Kind == CellKind.Code ? Visibility.Visible : Visibility.Hidden;
     }
@@ -713,7 +768,7 @@ internal sealed class CellView : Grid
         bar.Children.Add(Small("▲", "Move the cell up", () => _owner.Move(this, -1)));
         bar.Children.Add(Small("▼", "Move the cell down", () => _owner.Move(this, 1)));
         bar.Children.Add(Small("+", "Add a code cell below", () => _owner.Insert(_owner.IndexOf(this) + 1, new NotebookCell(CellKind.Code), true)));
-        bar.Children.Add(Small("⧉", "Duplicate the cell", () => _owner.Insert(_owner.IndexOf(this) + 1, new NotebookCell(Cell.Kind, Cell.Source, Cell.Language), true)));
+        bar.Children.Add(Small("⧉", "Duplicate the cell", Duplicate));
         bar.Children.Add(Small("✕", "Delete the cell", () => _owner.Remove(this)));
 
         var border = new Border { Child = bar, Padding = new Thickness(3), CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
@@ -725,7 +780,7 @@ internal sealed class CellView : Grid
 
     private static Button Small(string text, string tip, Action click)
     {
-        var button = new Button { Content = text, ToolTip = tip, Width = 27, Height = 25, Padding = new Thickness(0), Margin = new Thickness(3, 0, 0, 0), FontSize = 13 };
+        var button = new Button { Content = text, ToolTip = tip, Width = 34, Height = 32, Padding = new Thickness(0), Margin = new Thickness(4, 0, 0, 0), FontSize = 16 };
         button.Click += (_, _) => click();
         return button;
     }
@@ -791,13 +846,13 @@ internal sealed class CellView : Grid
             ShowText();
         }
 
-        Hover(IsMouseOver);
+        _owner.UpdateChrome();
     }
 
     private void ShowText()
     {
         _editingText         = false;
-        _rendered.Child      = MarkdownView.Build(Cell.Source, _style);
+        _rendered.Child      = MarkdownView.Build(Cell.Source, _style, Cell.Attachments);
         _rendered.Visibility = Visibility.Visible;
         _editor.Visibility   = Visibility.Collapsed;
     }
@@ -824,7 +879,14 @@ internal sealed class CellView : Grid
     }
 
     /// <summary>Takes what the editor holds into the cell (before a save).</summary>
-    public void Commit() => Cell.Source = _editor.Text;
+    public void Commit()
+    {
+        Cell.Source = _editor.Text;
+        // pictures whose reference was deleted go with it
+        foreach (string name in Cell.Attachments.Keys.Where(k => !Cell.Source.Contains("attachment:" + k, StringComparison.Ordinal) &&
+                                                                  !Cell.Source.Contains("attachment:" + Uri.EscapeDataString(k), StringComparison.Ordinal)).ToList())
+            Cell.Attachments.Remove(name);
+    }
 
     /// <summary>Looks for problems in the code again (what the notebook defined changed).</summary>
     public void Relint() => _assist?.Relint();
@@ -842,17 +904,17 @@ internal sealed class CellView : Grid
         if (e.Key == Key.Enter && modifiers == ModifierKeys.Shift)
         {
             e.Handled = true;
-            Run(then: () => _owner.Next(this, true)?.FocusEditor());
+            Run(advance: true);
         }
         else if (e.Key == Key.Enter && modifiers == ModifierKeys.Control)
         {
             e.Handled = true;
-            Run(then: null);
+            Run(advance: false);
         }
         else if (e.Key == Key.Enter && modifiers == ModifierKeys.Alt || e.SystemKey == Key.Enter && modifiers == ModifierKeys.Alt)
         {
             e.Handled = true;
-            Run(then: () => _owner.Insert(_owner.IndexOf(this) + 1, new NotebookCell(CellKind.Code), true));
+            Run(advance: true);
         }
         else if (e.Key == Key.Escape && Cell.Kind == CellKind.Markdown)
         {
@@ -861,19 +923,103 @@ internal sealed class CellView : Grid
         }
     }
 
-    /// <summary>Runs the cell (a Markdown cell: shows it written out), then <paramref name="then" />.</summary>
-    private void Run(Action? then)
+    /// <summary>
+    ///     Runs the cell (a Markdown cell: shows it written out). With <paramref name="advance" />, the caret first moves to the cell to
+    ///     write in next (<see cref="NotebookView.WriteNext" />), so it is never left over the response.
+    /// </summary>
+    private void Run(bool advance)
     {
+        if (advance) _owner.WriteNext(this).FocusEditor();
+
+        if (Cell.Kind == CellKind.Markdown) ShowText();
+        else _ = _owner.RunAsync(this);
+    }
+
+    private void Duplicate()
+    {
+        Commit();
+        var copy = new NotebookCell(Cell.Kind, Cell.Source, Cell.Language);
+        foreach (var (name, attachment) in Cell.Attachments) copy.Attachments[name] = attachment;
+        _owner.Insert(_owner.IndexOf(this) + 1, copy, true);
+    }
+
+    // ---- pasting pictures --------------------------------------------------------------------------------------------
+
+    /// <summary>
+    ///     Pasting a picture (or a picture file): a Markdown cell takes it as an attachment at the caret; an empty code cell becomes a
+    ///     Markdown cell holding it; any other code cell gets a Markdown cell under it holding it.
+    /// </summary>
+    private void OnPasting(object sender, ExecutedRoutedEventArgs e)
+    {
+        if (e.Command != ApplicationCommands.Paste || PastedImage() is not { } image) return;
+        e.Handled = true;
+
         if (Cell.Kind == CellKind.Markdown)
         {
-            ShowText();
-            then?.Invoke();
+            _editor.Document.Replace(_editor.SelectionStart, _editor.SelectionLength, Attach(Cell, image));
             return;
         }
 
-        var running = _owner.RunAsync(this);
-        then?.Invoke();
-        _ = running;
+        if (string.IsNullOrWhiteSpace(_editor.Text))
+        {
+            _language.SelectedIndex = 0; // a Markdown cell now (OnLanguagePicked)
+            _editor.Text            = Attach(Cell, image);
+            Commit();
+            ShowText();
+            _owner.WriteNext(this).FocusEditor();
+            return;
+        }
+
+        var cell = new NotebookCell(CellKind.Markdown);
+        cell.Source = Attach(cell, image);
+        _owner.Insert(_owner.IndexOf(this) + 1, cell);
+    }
+
+    /// <summary>Keeps the picture in the cell and gives the Markdown that shows it.</summary>
+    private string Attach(NotebookCell cell, (string Mime, string Extension, byte[] Data) image)
+    {
+        string name = "image1" + image.Extension;
+        for (int n = 2; cell.Attachments.ContainsKey(name); n++) name = $"image{n}{image.Extension}";
+        cell.Attachments[name] = new CellAttachment(image.Mime, image.Data);
+        _owner.Changed();
+        return $"![{System.IO.Path.GetFileNameWithoutExtension(name)}](attachment:{name})";
+    }
+
+    private static readonly Dictionary<string, string> ImageTypes = new(StringComparer.OrdinalIgnoreCase)
+                                                                    {
+                                                                        [".png"] = "image/png", [".jpg"] = "image/jpeg", [".jpeg"] = "image/jpeg", [".gif"] = "image/gif",
+                                                                        [".bmp"] = "image/bmp"
+                                                                    };
+
+    /// <summary>The picture on the clipboard: a picture file copied in Explorer, PNG data, or a bitmap (kept as PNG); null for none.</summary>
+    private static (string Mime, string Extension, byte[] Data)? PastedImage()
+    {
+        try
+        {
+            if (Clipboard.ContainsFileDropList() && Clipboard.GetFileDropList().Cast<string>().FirstOrDefault() is { } file &&
+                ImageTypes.TryGetValue(System.IO.Path.GetExtension(file), out string? mime) && System.IO.File.Exists(file))
+            {
+                string extension = System.IO.Path.GetExtension(file).ToLowerInvariant();
+                return (mime, extension == ".jpeg" ? ".jpg" : extension, System.IO.File.ReadAllBytes(file));
+            }
+
+            if (Clipboard.GetData("PNG") is System.IO.MemoryStream png) return ("image/png", ".png", png.ToArray());
+
+            if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } bitmap)
+            {
+                var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                using var stream = new System.IO.MemoryStream();
+                encoder.Save(stream);
+                return ("image/png", ".png", stream.ToArray());
+            }
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or System.IO.IOException or UnauthorizedAccessException)
+        {
+            App.Status("The picture could not be pasted: " + ex.Message);
+        }
+
+        return null;
     }
 
     // ---- run states --------------------------------------------------------------------------------------------------

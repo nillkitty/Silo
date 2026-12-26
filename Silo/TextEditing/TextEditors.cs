@@ -1,7 +1,9 @@
 ﻿using System.Net.Http;
 using System.Runtime.CompilerServices;
 using Serilog;
+using Silo.Commanding;
 using Silo.Connectors;
+using Silo.Storage;
 using Silo.Connectors.Web;
 using Silo.Labs;
 using Silo.Model;
@@ -205,7 +207,7 @@ public static class TextEditors
 
 // ---- the commands that open things in the editor (Node menu and the Explorer's right-click menu) -------------------------------
 
-/// <summary>"Open in Text Editor" on a value kept in the Silo (Saved Objects, Saved Scalars).</summary>
+/// <summary>"Open in Text Editor" and "Delete" on a value kept in the Silo (Saved Objects, Saved Scalars).</summary>
 public sealed class SavedItemTextActions : IActionProvider<SavedItem>
 {
     public IEnumerable<ProvidedCommand> GetCommands(SavedItem node)
@@ -213,10 +215,41 @@ public sealed class SavedItemTextActions : IActionProvider<SavedItem>
         if (node.Store is not { } store) yield break;
 
         var item = node;
+        var silo = TextEditors.SiloOf(store);
         yield return ProvidedCommand.From("stored.texteditor", "Open in _Text Editor",
-                                          () => TextEditors.Open(new StoredTextResource(store, item.Record.Key, item.Record.Scope,
-                                                                                        TextEditors.SiloOf(store))), "SourceCode",
+                                          () => TextEditors.Open(new StoredTextResource(store, item.Record.Key, item.Record.Scope, silo)), "SourceCode",
                                           toolTip: "Edit the stored value as text (JSON)", group: "Edit", placement: CommandPlacement.Menu);
+
+        // nothing refers to a stored value by a hard reference (whoever wrote it reads it by its key, and writes it again when it is wanted),
+        // so any of them can go
+        yield return new ProvidedCommand("stored.delete", "_Delete",
+                                         new DelegateCommand(_ => Delete(store, item, silo), _ => silo?.IsWritable ?? true), IconKey: "Delete",
+                                         ToolTip: "Delete the stored value from the Silo", Group: "Edit", Placement: CommandPlacement.Menu,
+                                         Gesture: "Delete", IsDestructive: true);
+    }
+
+    private static void Delete(IStoredStore store, SavedItem item, OpenSilo? silo)
+    {
+        string key   = item.Record.Key;
+        var    scope = item.Record.Scope;
+        if (MessageBox.Show(Application.Current?.MainWindow!, $"Delete the stored value \"{item.DisplayName}\" from {silo?.Name ?? "the Silo"}?",
+                            "Delete Stored Value", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+
+        try
+        {
+            // an editor open on it would only write it back
+            foreach (var editor in TextEditors.OpenEditors.Where(e => e.Resource is StoredTextResource r && ReferenceEquals(r.Silo, silo) &&
+                                                                      string.Equals(r.StoredKey, key, StringComparison.OrdinalIgnoreCase)).ToList())
+                (Application.Current?.MainWindow as MainWindow)?.Documents?.Close(editor.Resource.Key);
+
+            if (store.DeleteStored(key, scope)) Stored.RaiseChanged(key, scope, true);
+            else App.Status($"\"{item.DisplayName}\" was not found; it may have been deleted already.");
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Deleting the stored value {Key} failed", key);
+            App.Status(ex.Message);
+        }
     }
 }
 

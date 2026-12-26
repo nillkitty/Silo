@@ -223,6 +223,11 @@ public sealed record Tool
 
     [JsonPropertyName("name")]
     public required string Name { get; init; }
+
+    /// <summary>Hints about what the tool does (<c>readOnlyHint</c>, <c>destructiveHint</c>, <c>title</c>...).</summary>
+    [JsonPropertyName("annotations")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonObject? Annotations { get; init; }
 }
 
 public sealed record ListToolsResult

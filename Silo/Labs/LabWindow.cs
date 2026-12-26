@@ -810,18 +810,14 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
         }
 
         // the panes of the things the Lab works with and keeps come first, then (after a line) the views of what is going on
-        int problems = _problems?.ProblemList.Count ?? 0;
-        var listed = _inspectors.Values.Where(i => i.Id != LabProblemsInspector.InspectorId || problems > 0 || IsInspectorOpen(i.Id))
-                                .Where(i => IsInspectorOpen(i.Id) || Applies(i))
-                                .OrderBy(i => i.Title, StringComparer.CurrentCultureIgnoreCase)
-                                .ToList();
+        var (entities, others) = ViewPanes();
 
         void AddPanes(IEnumerable<LabInspector> panes)
         {
             foreach (var inspector in panes)
             {
                 string id    = inspector.Id;
-                string title = id == LabProblemsInspector.InspectorId && problems > 0 ? $"{inspector.Title} ({problems})" : inspector.Title;
+                string title = PaneTitle(inspector);
                 var    item  = new MenuItem { Header = title.Replace("_", "__"), IsCheckable = true, IsChecked = IsInspectorOpen(id) };
                 item.Icon = ToolbarIcons.Find(inspector.IconKey) is { } geometry ? new AppIcon { Icon = geometry, Size = 16 } : null;
                 item.Click += (_, _) =>
@@ -834,8 +830,6 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
             }
         }
 
-        var entities = listed.Where(i => i.Kind == LabPaneKind.Entity).ToList();
-        var others   = listed.Where(i => i.Kind != LabPaneKind.Entity).ToList();
         AddPanes(entities);
         if (entities.Count > 0 && others.Count > 0) menu.Items.Add(new Separator());
         AddPanes(others);
@@ -850,6 +844,89 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
         terminal.Click += (_, _) => ShowLog();
         menu.Items.Add(terminal);
     }
+
+    /// <summary>The panes the View menu (or the ribbon's View tab) lists: those of the things the Lab works with, and the others.</summary>
+    private (List<LabInspector> Entities, List<LabInspector> Others) ViewPanes()
+    {
+        int problems = _problems?.ProblemList.Count ?? 0;
+        var listed = _inspectors.Values.Where(i => i.Id != LabProblemsInspector.InspectorId || problems > 0 || IsInspectorOpen(i.Id))
+                                .Where(i => IsInspectorOpen(i.Id) || Applies(i))
+                                .OrderBy(i => i.Title, StringComparer.CurrentCultureIgnoreCase)
+                                .ToList();
+        return (listed.Where(i => i.Kind == LabPaneKind.Entity).ToList(), listed.Where(i => i.Kind != LabPaneKind.Entity).ToList());
+    }
+
+    private string PaneTitle(LabInspector inspector)
+    {
+        int problems = _problems?.ProblemList.Count ?? 0;
+        return inspector.Id == LabProblemsInspector.InspectorId && problems > 0 ? $"{inspector.Title} ({problems})" : inspector.Title;
+    }
+
+    private readonly WrapPanel _viewStrip = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 4, 2, 4) };
+    private          bool       _viewPending;
+
+    /// <summary>The ribbon's View tab: a labelled toggle for each pane (lit while it is open), then Reset Layout and the terminal log. Nothing else is on the tab, so no drop-down.</summary>
+    private void RefreshViewRibbon()
+    {
+        if (!_session.UseRibbon || _closed || _viewPending) return;
+
+        _viewPending = true;
+        Dispatcher.InvokeAsync(() =>
+                               {
+                                   _viewPending = false;
+                                   FillViewRibbon();
+                               }, DispatcherPriority.Background);
+    }
+
+    private void FillViewRibbon()
+    {
+        _viewStrip.Children.Clear();
+        var (entities, others) = ViewPanes();
+        void Group(IEnumerable<LabInspector> panes)
+        {
+            var group = new WrapPanel { Orientation = Orientation.Horizontal };
+            foreach (var inspector in panes)
+            {
+                string id     = inspector.Id;
+                var    toggle = new System.Windows.Controls.Primitives.ToggleButton
+                                {
+                                    Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 3, 3), MinWidth = 56, IsChecked = IsInspectorOpen(id),
+                                    Content = Accented(LabelledContent(inspector.IconKey, PaneTitle(inspector)), inspector.IconKey), ToolTip = $"Show or hide the {inspector.Title} pane"
+                                };
+                toggle.Click += (_, _) =>
+                                {
+                                    if (toggle.IsChecked == true) ShowInspector(id);
+                                    else HideInspector(id);
+                                };
+                group.Children.Add(toggle);
+            }
+
+            if (group.Children.Count == 0) return;
+
+            if (_viewStrip.Children.Count > 0) _viewStrip.Children.Add(RibbonSeparator());
+            _viewStrip.Children.Add(group);
+        }
+
+        Group(entities);
+        Group(others);
+
+        var reset = new Button { Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 3, 3), MinWidth = 56, Content = LabelledContent("Refresh", "Reset Layout"), ToolTip = "Put the panes back where a new window has them" };
+        reset.Click += (_, _) => ResetLayout();
+        var log = new Button { Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 3, 3), MinWidth = 56, Content = LabelledContent("Terminal", "Terminal Log"), ToolTip = "The terminal log (Ctrl+`)" };
+        log.Click += (_, _) => ShowLog();
+        _viewStrip.Children.Add(RibbonSeparator());
+        _viewStrip.Children.Add(reset);
+        _viewStrip.Children.Add(log);
+    }
+
+    /// <summary>The face with its icon's accent in the colour the Lab gives it (see <see cref="ILabModel.IconAccent" />).</summary>
+    private UIElement Accented(UIElement face, string? icon)
+    {
+        if (_model?.IconAccent(icon) is { } accent) Silo.Design.IconAccents.SetBrush(face, accent);
+        return face;
+    }
+
+    private static Border RibbonSeparator() => new Border { Width = 1, Margin = new Thickness(5, 2, 7, 2), Opacity = 0.5 }.Also(b => b.SetResourceReference(Border.BackgroundProperty, "Theme.TextMuted"));
 
     private static void AddCommands(MenuItem menu, IEnumerable<ProvidedCommand> commands)
     {
@@ -1018,19 +1095,19 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
         {
             if (title == "Options" && items.Count == 0 && aspectGroups.Count > 0)
             {
-                _ribbon.Items.Add(new TabItem { Header = title, Content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = AspectStrip(aspectGroups) } });
+                _ribbon.Items.Add(new TabItem { Header = title, Content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = AspectStrip(aspectGroups) } });
                 continue;
             }
 
-            var strip = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 4, 2, 4) };
-            var group = new WrapPanel { Orientation = Orientation.Vertical, MaxHeight = 140 };
+            var strip = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 4, 2, 4) }; // a row fills before the next starts
+            var group = new WrapPanel { Orientation = Orientation.Horizontal };
             void Flush()
             {
                 if (group.Children.Count == 0) return;
 
                 strip.Children.Add(group);
                 strip.Children.Add(new Border { Width = 1, Margin = new Thickness(5, 2, 7, 2), Opacity = 0.5 }.Also(b => b.SetResourceReference(Border.BackgroundProperty, "Theme.TextMuted")));
-                group = new WrapPanel { Orientation = Orientation.Vertical, MaxHeight = 140 };
+                group = new WrapPanel { Orientation = Orientation.Horizontal };
             }
 
             foreach (var command in FoldVerbs(items))
@@ -1043,27 +1120,25 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
             if (strip.Children.Count > 0) strip.Children.RemoveAt(strip.Children.Count - 1);
             if (strip.Children.Count == 0) continue;
 
-            _ribbon.Items.Add(new TabItem { Header = title, Content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = strip } });
+            _ribbon.Items.Add(new TabItem { Header = title, Content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = strip } });
         }
 
-        var view = new TabItem { Header = "View", Content = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 4, 2, 4) } };
-        var panes = new Button { Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 3, 3), MinWidth = 56, ToolTip = "Panes: show or hide the Lab's panes", Content = LabelledContent("Layers", "Panes ▾") };
-        panes.Click += (_, _) => DropDown(panes, FillViewMenu);
-        ((StackPanel)view.Content).Children.Add(panes);
-        _ribbon.Items.Add(view);
+        if (_viewStrip.Parent is ScrollViewer old) old.Content = null;
+        _ribbon.Items.Add(new TabItem { Header = "View", Content = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _viewStrip } });
+        FillViewRibbon();
 
         _ribbon.SelectedItem = _ribbon.Items.OfType<TabItem>().FirstOrDefault(t => t.Header as string == selected) ?? _ribbon.Items.OfType<TabItem>().FirstOrDefault();
     }
 
     /// <summary>The Options tab: each active aspect a group of buttons with its title under it, side by side.</summary>
-    private StackPanel AspectStrip(List<(string Caption, List<ProvidedCommand?> Items)> groups)
+    private WrapPanel AspectStrip(List<(string Caption, List<ProvidedCommand?> Items)> groups)
     {
-        var strip = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 4, 2, 4) };
+        var strip = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 4, 2, 4) }; // a row fills before the next starts
         foreach (var (caption, items) in groups)
         {
             if (strip.Children.Count > 0) strip.Children.Add(new Border { Width = 1, Margin = new Thickness(5, 2, 7, 2), Opacity = 0.5 }.Also(b => b.SetResourceReference(Border.BackgroundProperty, "Theme.TextMuted")));
 
-            var buttons = new WrapPanel { Orientation = Orientation.Vertical, MaxHeight = 140 };
+            var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
             foreach (var command in FoldVerbs(items).Where(c => c is not null)) buttons.Children.Add(CommandButton(command!, true));
 
             var label = new TextBlock { Text = caption, FontSize = 10, TextAlignment = TextAlignment.Center, Opacity = 0.7, Margin = new Thickness(0, 0, 0, 1) };
@@ -1138,7 +1213,7 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
         if (!string.IsNullOrWhiteSpace(command.Gesture)) tip += $" ({command.Gesture})";
 
         var pad = labelled ? new Thickness(6, 4, 6, 4) : new Thickness(6, 3, 6, 3);
-        UIElement Face(bool dropdown) => labelled ? LabelledContent(LabMenus.IconFor(command), dropdown ? header + " ▾" : header) : IconContent(LabMenus.IconFor(command), dropdown);
+        UIElement Face(bool dropdown) => Accented(labelled ? LabelledContent(LabMenus.IconFor(command), dropdown ? header + " ▾" : header) : IconContent(LabMenus.IconFor(command), dropdown), LabMenus.IconFor(command));
 
         if (command.Children is { Count: > 0 } children)
         {
@@ -1702,7 +1777,12 @@ public sealed class LabWindow : Window, IWindowLayout, ILabHost, ILabCreator
         // closing a pane with its own X must tell the inspector (and the View menu reads the state when it opens)
         pane.PropertyChanged += (_, e) =>
                                 {
-                                    if (e.PropertyName is "IsVisible" or "Parent") Dispatcher.InvokeAsync(() => SetShown(inspector, IsOpen(pane)));
+                                    if (e.PropertyName is "IsVisible" or "Parent")
+                                        Dispatcher.InvokeAsync(() =>
+                                                               {
+                                                                   SetShown(inspector, IsOpen(pane));
+                                                                   RefreshViewRibbon();
+                                                               });
                                 };
     }
 

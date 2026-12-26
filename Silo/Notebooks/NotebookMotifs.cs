@@ -88,14 +88,33 @@ public sealed class NotebookStyle
 {
     public const double CodeSize = 13;
 
-    public NotebookStyle(NotebookMotif motif, bool ghostwriter)
+    /// <summary>The font code is written in when the notebook does not choose its own.</summary>
+    public const string DefaultCodeFont = "Cascadia Mono, Consolas, Courier New";
+
+    /// <param name="codeFont">The font the person writes in; null for <see cref="DefaultCodeFont" />.</param>
+    /// <param name="responseFont">The font responses are written in; null for the motif's hand.</param>
+    /// <param name="responseBold">Whether responses are written in bold.</param>
+    public NotebookStyle(NotebookMotif motif, bool ghostwriter, string? codeFont = null, string? responseFont = null, bool responseBold = true)
     {
-        Motif       = motif.Resolved();
-        Ghostwriter = ghostwriter;
-        CodeFont    = new FontFamily("Cascadia Mono, Consolas, Courier New");
-        ResponseFont = new FontFamily(Motif.ResponseFont);
-        LineHeight  = LineHeightOf(CodeFont, CodeSize);
+        ResponseWeight = responseBold ? FontWeights.Bold : FontWeights.Normal;
+        Motif        = motif.Resolved();
+        Ghostwriter  = ghostwriter;
+        CodeFont     = new FontFamily(string.IsNullOrWhiteSpace(codeFont) ? DefaultCodeFont : codeFont + ", " + DefaultCodeFont);
+        ResponseFont = new FontFamily(string.IsNullOrWhiteSpace(responseFont) ? Motif.ResponseFont : responseFont + ", " + Motif.ResponseFont);
+        TextFont     = string.IsNullOrWhiteSpace(codeFont) ? SystemFonts.MessageFontFamily : CodeFont;
+        LineHeight   = LineHeightOf(CodeFont, CodeSize);
     }
+
+    /// <summary>The font Markdown text is shown in: the one the person chose to write in, else the system's.</summary>
+    public FontFamily TextFont { get; }
+
+    /// <summary>How heavy responses are written: bold, unless the notebook says otherwise.</summary>
+    public FontWeight ResponseWeight { get; }
+
+    /// <summary>The fonts installed, by name, for the font boxes.</summary>
+    public static IReadOnlyList<string> InstalledFonts => _installed ??= Fonts.SystemFontFamilies.Select(f => f.Source).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    private static IReadOnlyList<string>? _installed;
 
     public NotebookMotif Motif        { get; }
     public bool          Ghostwriter  { get; }

@@ -105,6 +105,16 @@
                            Command="{Binding}"
                            CommandParameter="ToggleEmptyContainers" />
         </MenuItem>
+        <MenuItem x:Name="HideEmptyCounted"
+                  Header="_Hide Empty &quot;(0)&quot; Folders"
+                  ToolTip="Leave the Silo's empty counted folders (Notebooks (0), Scripts (0), Keypairs (0)...) out of the Explorer. Their New commands stay on Silo > New."
+                  IsCheckable="True"
+                  Click="HideEmptyCounted_Click" />
+        <MenuItem x:Name="ShowEnumMembers"
+                  Header="Show Enum _Members"
+                  ToolTip="List each enum's values under it in the Explorer. Off: the values are in the enum's editor."
+                  IsCheckable="True"
+                  Click="ShowEnumMembers_Click" />
         <!--
             The dock panes can be closed with their own X; these bring them back (and hide them again). The check
             marks are refreshed each time the menu opens (ViewMenu_SubmenuOpened).
@@ -130,15 +140,14 @@
         <Separator />
         <MenuItem Header="Reset _Window Layout" Click="ResetLayout_Click"
                   ToolTip="Put the panes back where a new window has them and forget the remembered window sizes" />
-        <!-- the Silo's project mode (Contracts/Eng.cs, Projects/ProjectModes.cs): filled when the menu opens -->
-        <MenuItem x:Name="ViewProjectMode" Header="Project _Mode"
-                  ToolTip="How the Silo presents itself: which panels are out, and what opens in the middle" />
         <MenuItem Header="_Dashboard" Click="Dashboard_Click"
                   ToolTip="The Silo's home page: its project mode, notebooks and playgrounds" />
         <Separator />
         <!-- the terminal in the status bar, as the Lab windows have it (Ui/Terminal/TerminalLine.cs, MainTerminal.cs) -->
         <MenuItem Header="_Terminal" InputGestureText="Ctrl+`" Click="Terminal_Click"
                   ToolTip="Put the cursor in the terminal in the status bar (help lists its commands)" />
+        <MenuItem x:Name="ViewTerminalPane" Header="Terminal _Pane" InputGestureText="Ctrl+Shift+`" IsCheckable="True" Click="ViewPane_Click"
+                  ToolTip="The terminal docked at the bottom of the window, its log above the input line (shares its history with the status bar's)" />
         <MenuItem Header="Terminal _Log" Click="TerminalLog_Click"
                   ToolTip="What was typed in the terminal and what it answered" />
         <!-- Tables popped out into their own windows are listed here (filled in ViewMenu_SubmenuOpened). -->
