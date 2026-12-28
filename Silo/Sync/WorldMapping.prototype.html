@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<!--
+  PROTOTYPE, throw away. Wayfinder ticket "World Mapping Panel and Metaverse Class View".
+  Round 3: one World Type can have Sync Rules to several Classes (grouped as in MIM); scripted flows read and write any number of Fields/Properties; an unconditional Import/Export makes the other flows of that direction on the same pair redundant. Round 2: variant A (Class View + World panel sliding in from the side) won. This round restyles it as a Windows desktop
+  window using Silo's dark/light theme palette (Theming/Theme.Dark.xaml), with ideas borrowed from MIM's Synchronization
+  Service Manager: a designer page list, Windows-style list views, a flow-details group box, a precedence list with
+  Move Up / Move Down, and OK / Cancel / Apply. In-memory only; "state" (bottom right) shows what edits change.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE — World Mapping Panel (Windows style)</title>
+<style>
+  :root {
+    --bg:#1E1E1E; --bgAlt:#252526; --surface:#2D2D30; --hover:#37414D; --pressed:#2A4A66; --border:#3F3F46; --borderStrong:#6E6E6E;
+    --text:#E8E8E8; --muted:#A0A0A0; --accent:#3D8BDB; --accentHover:#57A0EC; --sel:#2C4A66; --disabled:#6A6A6A;
+    --title:#202020; --in:#8FD18F; --out:#E0A58F; --warn:#E6B450; --shadow:rgba(0,0,0,.55);
+  }
+  body.light {
+    --bg:#FFFFFF; --bgAlt:#F3F3F3; --surface:#FAFAFA; --hover:#E5F1FB; --pressed:#CCE4F7; --border:#D0D0D0; --borderStrong:#8A8A8A;
+    --text:#1B1B1B; --muted:#5F5F5F; --accent:#0067C0; --accentHover:#1975C5; --sel:#CCE4F7; --disabled:#A0A0A0;
+    --title:#EFEFEF; --in:#2E7D32; --out:#B3541E; --warn:#9A6B00; --shadow:rgba(0,0,0,.25);
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; }
+  body { background:#0A0A0A; font:13px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; color:var(--text); display:flex; align-items:center; justify-content:center; }
+  body.light { background:#6B7B8C; }
+  .ico { font-family:"Segoe Fluent Icons","Segoe MDL2 Assets"; font-size:14px; line-height:1; }
+  .mono, code { font-family:"Cascadia Mono","Consolas",monospace; font-size:12px; }
+  .muted { color:var(--muted); }
+  .si { display:inline-block; vertical-align:-3px; flex:none; }
+  .si.dyn { color:#A486B5; }
+  .mods .si { margin-left:2px; }
+  .tog .si { vertical-align:middle; }
+  .in { color:var(--in); } .out { color:var(--out); }
+
+  /* ---- window chrome ---- */
+  .window { width:min(1480px,98vw); height:min(900px,96vh); background:var(--bg); border:1px solid var(--borderStrong); border-radius:8px; overflow:hidden;
+            display:flex; flex-direction:column; box-shadow:0 18px 50px var(--shadow); position:relative; }
+  .titlebar { height:32px; background:var(--title); display:flex; align-items:center; flex:none; user-select:none; }
+  .titlebar .appicon { width:16px; height:16px; margin:0 10px 0 12px; border-radius:3px; background:linear-gradient(135deg,#3D8BDB,#6C3DDB); }
+  .titlebar .t { flex:1; font-size:12px; }
+  .titlebar .cap { width:46px; height:32px; display:flex; align-items:center; justify-content:center; font-family:"Segoe Fluent Icons","Segoe MDL2 Assets"; font-size:10px; }
+  .titlebar .cap:hover { background:var(--hover); } .titlebar .cap.close:hover { background:#C42B1C; color:#fff; }
+  .menubar { display:flex; gap:2px; padding:2px 6px; background:var(--bgAlt); flex:none; }
+  .menubar span { padding:3px 9px; border-radius:4px; } .menubar span:hover { background:var(--hover); }
+  .toolbar { display:flex; gap:2px; align-items:center; padding:4px 8px; border-bottom:1px solid var(--border); background:var(--bgAlt); flex:none; }
+  .tb { display:flex; align-items:center; gap:6px; padding:4px 9px; border-radius:4px; border:1px solid transparent; background:none; color:var(--text); font:inherit; cursor:pointer; }
+  .tb:hover { background:var(--hover); border-color:var(--border); } .tb:disabled { color:var(--disabled); background:none; border-color:transparent; cursor:default; }
+  .sep { width:1px; height:20px; background:var(--border); margin:0 6px; }
+  .main { flex:1; display:flex; min-height:0; }
+  .statusbar { height:24px; display:flex; align-items:center; gap:18px; padding:0 10px; font-size:12px; background:var(--accent); color:#fff; flex:none; }
+
+  /* ---- explorer tree ---- */
+  .tree { width:230px; flex:none; border-right:1px solid var(--border); background:var(--bgAlt); overflow:auto; padding:6px 0; }
+  .tree .hdr { padding:4px 12px 6px; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+  .node { display:flex; align-items:center; gap:6px; padding:3px 8px; cursor:default; white-space:nowrap; }
+  .node:hover { background:var(--hover); } .node.sel { background:var(--sel); }
+  .node .ico { width:16px; text-align:center; font-size:13px; }
+
+  /* ---- document area ---- */
+  .doc { flex:1; display:flex; flex-direction:column; min-width:0; }
+  .tabs { display:flex; background:var(--bgAlt); border-bottom:1px solid var(--border); flex:none; }
+  .tab { padding:7px 16px; border-right:1px solid var(--border); display:flex; gap:8px; align-items:center; }
+  .tab.on { background:var(--bg); box-shadow:inset 0 2px 0 var(--accent); }
+  .classhead { display:flex; gap:14px; align-items:center; padding:14px 18px 10px; flex:none; }
+  .classhead .big { width:40px; height:40px; border-radius:8px; background:var(--pressed); display:flex; align-items:center; justify-content:center; font-size:20px; }
+  .classhead h1 { margin:0; font:600 20px "Segoe UI Variable Display","Segoe UI",sans-serif; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; border:1px solid var(--border); font-size:12px; margin-right:4px; background:var(--surface); }
+  .pill.enricher { border-color:#A486B5; } .pill.world { border-color:var(--accent); cursor:pointer; } .pill.world:hover { background:var(--hover); }
+  .split { flex:1; display:flex; flex-direction:column; min-height:0; }
+
+  /* ---- list view ---- */
+  .lv { flex:1; overflow:auto; margin:0 18px; border:1px solid var(--border); background:var(--bg); }
+  .lv table { border-collapse:collapse; width:100%; }
+  .lv th { position:sticky; top:0; background:var(--bgAlt); font-weight:400; text-align:left; padding:5px 10px; border-bottom:1px solid var(--border); border-right:1px solid var(--border); color:var(--muted); z-index:1; }
+  .lv td { padding:4px 10px; border-bottom:1px solid transparent; vertical-align:top; }
+  .lv tr.row:hover td { background:var(--hover); } .lv tr.row.sel td { background:var(--sel); }
+  .lv tr.group td { padding:12px 10px 4px; font-weight:600; color:var(--accent); }
+  .lv tr.group td span.rule { display:inline-block; vertical-align:middle; height:1px; background:var(--border); width:calc(100% - 260px); margin-left:10px; }
+  .derived { font-style:italic; }
+  .flowline { white-space:nowrap; } .flowline + .flowline { margin-top:1px; }
+  .wl { color:var(--accent); cursor:pointer; } .wl:hover { text-decoration:underline; }
+  .rank { font-size:11px; color:var(--muted); margin-left:4px; }
+  .mods { color:var(--warn); margin-left:6px; font-family:"Segoe UI Symbol",sans-serif; }
+
+  /* ---- details pane ---- */
+  .details { height:230px; flex:none; display:flex; gap:14px; padding:12px 18px 14px; }
+  fieldset { border:1px solid var(--border); border-radius:6px; margin:0; padding:8px 12px 10px; min-width:0; }
+  legend { padding:0 6px; color:var(--muted); }
+  .plist { border:1px solid var(--border); background:var(--bg); height:120px; overflow:auto; margin:4px 0 8px; }
+  .plist div { padding:3px 8px; display:flex; gap:8px; } .plist div.sel { background:var(--sel); } .plist div:hover:not(.sel) { background:var(--hover); }
+
+  /* ---- controls ---- */
+  button.btn { font:inherit; color:var(--text); background:var(--surface); border:1px solid var(--border); border-bottom-color:var(--borderStrong); border-radius:4px; padding:4px 14px; min-width:76px; cursor:pointer; }
+  button.btn:hover { background:var(--hover); } button.btn:disabled { color:var(--disabled); cursor:default; background:var(--surface); }
+  button.btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; } button.btn.primary:hover { background:var(--accentHover); }
+  select, input[type=text] { font:inherit; color:var(--text); background:var(--surface); border:1px solid var(--border); border-bottom-color:var(--borderStrong); border-radius:4px; padding:3px 6px; }
+  select:focus, input[type=text]:focus { outline:none; border-bottom:2px solid var(--accent); }
+  input[type=text]:disabled { color:var(--disabled); }
+  label { display:inline-flex; align-items:center; gap:6px; margin-right:14px; }
+  input[type=checkbox], input[type=radio] { accent-color:var(--accent); margin:0; }
+  .tog { font:inherit; width:24px; height:24px; padding:0; border-radius:4px; border:1px solid var(--border); background:var(--surface); color:var(--muted); cursor:pointer; font-family:"Segoe UI Symbol",sans-serif; }
+  .tog:hover { border-color:var(--accent); } .tog.on { background:var(--pressed); border-color:var(--warn); color:var(--warn); }
+
+  /* ---- World Mapping Panel (slides in from the right) ---- */
+  .scrim { position:absolute; inset:32px 0 24px 0; background:rgba(0,0,0,.35); }
+  .panel { position:absolute; top:32px; right:0; bottom:24px; width:min(940px,72%); background:var(--bg); border-left:1px solid var(--borderStrong); box-shadow:-14px 0 40px var(--shadow);
+           display:flex; flex-direction:column; animation:slide .16s ease-out; }
+  @keyframes slide { from { transform:translateX(40px); opacity:.4; } }
+  .panel .phead { display:flex; align-items:center; gap:12px; padding:12px 16px; border-bottom:1px solid var(--border); }
+  .panel .phead h2 { margin:0; font:600 16px "Segoe UI Variable Display","Segoe UI",sans-serif; }
+  .panel .pbody { flex:1; display:flex; min-height:0; }
+  .pages { width:190px; flex:none; border-right:1px solid var(--border); padding:8px 0; background:var(--bgAlt); }
+  .pages div { padding:6px 16px; cursor:pointer; border-left:3px solid transparent; } .pages div:hover { background:var(--hover); }
+  .pages div.on { border-left-color:var(--accent); background:var(--sel); }
+  .page { flex:1; display:flex; flex-direction:column; min-width:0; padding:14px 16px 0; }
+  .page h3 { margin:0 0 2px; font-weight:600; font-size:15px; } .page .lead { color:var(--muted); margin-bottom:10px; }
+  .grid { flex:1; overflow:auto; border:1px solid var(--border); }
+  .grid table { border-collapse:collapse; width:100%; }
+  .grid th { position:sticky; top:0; background:var(--bgAlt); font-weight:400; color:var(--muted); text-align:left; padding:5px 10px; border-bottom:1px solid var(--border); z-index:1; }
+  .grid td { padding:4px 10px; border-bottom:1px solid var(--border); vertical-align:top; }
+  .grid tr.unmapped td:first-child { color:var(--muted); }
+  .frow { display:flex; align-items:center; gap:6px; padding:2px 4px; margin:1px 0; border-radius:4px; }
+  .frow.sel { background:var(--sel); } .frow:hover:not(.sel) { background:var(--hover); }
+  .flowdetail { margin:10px 0 0; }
+  .pfoot { display:flex; justify-content:flex-end; gap:8px; padding:12px 16px; border-top:1px solid var(--border); background:var(--bgAlt); }
+  .pop { position:fixed; z-index:50; background:var(--surface); border:1px solid var(--borderStrong); border-radius:6px; padding:4px; box-shadow:0 8px 22px var(--shadow); }
+  .pop div { padding:5px 12px 5px 8px; border-radius:4px; cursor:default; display:flex; gap:8px; } .pop div:hover { background:var(--hover); }
+  .pop hr { border:none; border-top:1px solid var(--border); margin:4px 0; }
+
+  .pop div.dis { color:var(--disabled); } .pop div.dis:hover { background:none; }
+  .grid tr.rulehead td { background:var(--bgAlt); font-weight:600; padding:7px 10px; border-bottom:1px solid var(--borderStrong); }
+  .grid tr.subhead td { color:var(--muted); font-size:12px; padding:10px 10px 2px; border-bottom:none; }
+  .chip { display:inline-flex; align-items:center; gap:4px; border:1px solid var(--border); border-radius:10px; padding:0 3px 0 8px; margin:1px 2px; background:var(--surface); font-size:12px; }
+  .chip button { border:none; background:none; color:var(--muted); cursor:pointer; padding:0 3px; font:inherit; } .chip button:hover { color:var(--text); }
+  select.add { padding:1px 4px; font-size:12px; }
+  .toast { position:absolute; bottom:36px; left:50%; transform:translateX(-50%); background:var(--surface); border:1px solid var(--warn); border-radius:6px; padding:6px 14px; z-index:60; box-shadow:0 6px 18px var(--shadow); }
+  #statebox { position:fixed; right:10px; bottom:30px; z-index:99; font:11px "Cascadia Mono",monospace; max-width:40vw; }
+  #statebox pre { max-height:45vh; overflow:auto; background:#050505; color:#ddd; border:1px solid #444; padding:8px; margin:4px 0 0; }
+  #statebox button { font:11px "Segoe UI",sans-serif; }
+</style>
+</head>
+<body>
+<div class="window" id="win"></div>
+<div id="statebox"><button class="btn" id="stateToggle" style="min-width:0;padding:2px 8px">state ▴</button><pre id="state" hidden></pre></div>
+
+<script>
+// ---------- vocabulary (GLOSSARY.md) ----------
+const KIND_NAME = { import:'Import', cimport:'Conditional import', track:'Track', seed:'Seed', cexport:'Conditional export', export:'Export' };
+const INBOUND = ['import','cimport','track'], OUTBOUND = ['seed','cexport','export'];
+const isIn = k => INBOUND.includes(k);
+const MODS = { value:['Value','Takes a single value, merging several with the Property\'s Combinator'], values:['Values','Takes all values as they are'],
+  add:['Value add','Matches values added in the World'], remove:['Value remove','Matches values removed in the World'],
+  clear:['Value clear','Flow Nulls: a clear in the World clears the Property'], transparent:['Transparent','A clear lets the next-ranked World\'s value show through'],
+  immutable:['As immutable','Once set, only a manual edit or a higher-ranked immutable flow changes it'], ignore:['Ignore value','Skips a sentinel value (e.g. 0, never)'] };
+
+// ---------- two-tone icons (16×16). Flow icons: the Metaverse is the tray on the right; import arrows go into it, export arrows leave it.
+const T = 'fill="currentColor" fill-opacity=".28"';
+const S = 'fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"';
+const TRAY = `<rect x="10" y="3" width="5" height="10" rx="1.2" ${T}/><rect x="10" y="3" width="5" height="10" rx="1.2" ${S}/>`;
+const DIAMOND = `<path d="M2.5 6.3 4.2 8 2.5 9.7.8 8Z" ${T}/><path d="M2.5 6.3 4.2 8 2.5 9.7.8 8Z" ${S}/>`;
+const EYE = 'M1 8C3 4.5 5.5 3.5 8 3.5S13 4.5 15 8C13 11.5 10.5 12.5 8 12.5S3 11.5 1 8Z';
+const LEAF1 = 'M8 9C8 6 5.5 4.5 2.5 4.8 2.6 7.8 5 9.3 8 9Z', LEAF2 = 'M8 7.5C8 4.5 10.3 2.2 13.5 2.4 13.4 5.6 11.2 7.6 8 7.5Z';
+const ICONS = {
+  import:      `${TRAY}<path d="M1.5 8H8.5M6 5.5 8.5 8 6 10.5" ${S}/>`,
+  cimport:     `${TRAY}<path d="M4.5 8H8.5" ${S}/>${DIAMOND}<path d="M6 5.5 8.5 8 6 10.5" ${S}/>`,
+  track:       `<path d="${EYE}" ${T}/><path d="${EYE}" ${S}/><circle cx="8" cy="8" r="2.2" ${S}/>`,
+  seed:        `<path d="M8 14.5V7.5M5 14.5H11" ${S}/><path d="${LEAF1}" ${T}/><path d="${LEAF1}" ${S}/><path d="${LEAF2}" ${T}/><path d="${LEAF2}" ${S}/>`,
+  cexport:     `${TRAY}<path d="M8.5 8H4.5" ${S}/>${DIAMOND}<path d="M7 5.5 4.5 8 7 10.5" ${S}/>`,
+  export:      `${TRAY}<path d="M8.5 8H1.5M4 5.5 1.5 8 4 10.5" ${S}/>`,
+  value:       `<circle cx="8" cy="8" r="6" ${S}/><circle cx="8" cy="8" r="2.4" fill="currentColor"/>`,
+  values:      `<rect x="3" y="2" width="10" height="3" rx="1" ${T}/><rect x="3" y="6.5" width="10" height="3" rx="1" ${T}/><rect x="3" y="11" width="10" height="3" rx="1" ${T}/><path d="M3 3.5H13M3 8H13M3 12.5H13" ${S}/>`,
+  add:         `<circle cx="8" cy="8" r="6" ${T}/><circle cx="8" cy="8" r="6" ${S}/><path d="M8 5V11M5 8H11" ${S}/>`,
+  remove:      `<circle cx="8" cy="8" r="6" ${T}/><circle cx="8" cy="8" r="6" ${S}/><path d="M5 8H11" ${S}/>`,
+  clear:       `<path d="M9.5 2.5 14 7 8 13H4.5L2 10.5Z" ${T}/><path d="M9.5 2.5 14 7 8 13H4.5L2 10.5ZM6 6 10.5 10.5M8 13H14" ${S}/>`,
+  transparent: `<rect x="1.5" y="1.5" width="8.5" height="8.5" rx="1.2" ${T}/><rect x="1.5" y="1.5" width="8.5" height="8.5" rx="1.2" ${S}/><rect x="6" y="6" width="8.5" height="8.5" rx="1.2" ${S} stroke-dasharray="1.6 1.6"/>`,
+  immutable:   `<rect x="3" y="7" width="10" height="7.5" rx="1.3" ${T}/><rect x="3" y="7" width="10" height="7.5" rx="1.3" ${S}/><path d="M5.3 7V5A2.7 2.7 0 0 1 10.7 5V7M8 10V11.5" ${S}/>`,
+  ignore:      `<path d="M1.5 2.5H14.5L9.5 8.5V13.5L6.5 12V8.5Z" ${T}/><path d="M1.5 2.5H14.5L9.5 8.5V13.5L6.5 12V8.5Z" ${S}/>`,
+  identity:    `<path d="M5.5 2 4.5 14M11.5 2 10.5 14M2 5.5H14M2 10.5H14" ${S}/>`,
+  derived:     `<path d="M2 13C5 13 5 3 8 3S11 13 14 13" ${S}/><circle cx="8" cy="3" r="1.4" fill="currentColor"/>`,
+  script:      `<path d="M3 1.5H10L13 4.5V14.5H3Z" ${T}/><path d="M3 1.5H10L13 4.5V14.5H3ZM10 1.5V4.5H13M6.5 7.5 5 9.5 6.5 11.5M9.5 7.5 11 9.5 9.5 11.5" ${S}/>`,
+};
+const icon = (name, cls = '', title = '') => `<svg class="si ${cls}" viewBox="0 0 16 16" width="16" height="16">${title ? `<title>${title}</title>` : ''}${ICONS[name]}</svg>`;
+
+// ---------- in-memory model ----------
+const worlds = {
+  hr:      { title:'HR Database', kind:'SQL Server', fieldTerm:'Column', typeTerm:'Table', type:'dbo.employee', icon:'\uE1D3',
+             fields:['id','firstName','lastName','title','departmentName','status','manager','hireDate'] },
+  contoso: { title:'contoso.com', kind:'Active Directory · LDAP', fieldTerm:'Attribute', typeTerm:'Object class', type:'user', icon:'\uE716',
+             fields:['accountExpires','department','description','displayName','employeeId','employeeNumber','lastLoginTimestamp','lockoutTime',
+                     'objectGuid','pwdLastSet','sAMAccountName','title','userAccountControl','userPrincipalName'] }
+};
+const classes = {
+  Person: { icon:'\uE77B', inherits:'Principal', includes:['AD Object Enricher'], props:[
+    { key:'Id', type:'int', section:'Person', flags:'Indexed', config:'identity(1,1)' },
+    { key:'HrId', type:'string', section:'Person', flags:'Indexed' },
+    { key:'AdId', type:'string', section:'Person', flags:'Indexed' },
+    { key:'Username', type:'string', section:'Person', flags:'Indexed' },
+    { key:'DisplayName', type:'string', section:'Person' },
+    { key:'Title', type:'string', section:'Person' },
+    { key:'EmploymentStatus', type:'string', section:'Person' },
+    { key:'UserAccountControl', type:'AD UAC', section:'Person' },
+    { key:'UserPrincipalName', type:'string', section:'Person', flags:'Indexed' },
+    { key:'Department', type:'string', section:'Person' },
+    { key:'AdUac', label:'UserAccountControl', type:'AD UAC', section:'AD Object Enricher' },
+    { key:'LastLogin', label:'Last Login', type:'timestamp', section:'AD Object Enricher' },
+    { key:'PasswordLastSet', label:'Password Last Set', type:'timestamp', section:'AD Object Enricher' },
+    { key:'LockoutTime', label:'Lockout Time', type:'timestamp', section:'AD Object Enricher' },
+    { key:'AccountExpiration', label:'Account Expiration', type:'timestamp', section:'AD Object Enricher' },
+    { key:'IsDisabled', label:'Is Disabled', type:'bool', section:'AD Object Enricher', derived:'AdUac has ACCOUNTDISABLE' },
+    { key:'IsLockedOut', label:'Is Locked Out', type:'bool', section:'AD Object Enricher', derived:'LockoutTime > 0' },
+    { key:'IsAccountExpired', label:'Is Account Expired', type:'bool', section:'AD Object Enricher', derived:'AccountExpiration < now()' } ] },
+  Account: { icon:'\uE8D7', inherits:'Principal', includes:[], props:[
+    { key:'SamAccountName', type:'string', section:'Account', flags:'Indexed' },
+    { key:'Upn', label:'UserPrincipalName', type:'string', section:'Account', flags:'Indexed' },
+    { key:'Enabled', type:'bool', section:'Account' },
+    { key:'AccountType', label:'Account Type', type:'string', section:'Account' },
+    { key:'LastLogon', label:'Last Logon', type:'timestamp', section:'Account' },
+    { key:'Owner', type:'ref Person', section:'Account' } ] },
+};
+const P = (cls, k) => classes[cls].props.find(p => p.key === k), plabel = (cls, k) => P(cls, k)?.label ?? k;
+let syncRules = [{ world:'hr', cls:'Person' }, { world:'contoso', cls:'Person' }, { world:'contoso', cls:'Account' }];
+let nextId = 1;
+// A flow: one direction. Direct = one Field ↔ one Property. Script = any number of sources and targets.
+// For inbound flows sources are World Fields and targets are Properties; outbound flows the reverse.
+const D = (world, cls, field, prop, kind, mods = [], cond = '') => ({ id:nextId++, world, cls, mode:'direct', kind, fields:[field], props:[prop], mods, cond });
+const X = (world, cls, kind, fields, props, script) => ({ id:nextId++, world, cls, mode:'script', kind, fields, props, mods:[], cond:'', script });
+let flows = [
+  D('contoso','Person','employeeNumber','Id','export'),
+  D('hr','Person','id','HrId','import',['value']), D('contoso','Person','employeeId','HrId','export'),
+  D('contoso','Person','objectGuid','AdId','import',['value','immutable']),
+  D('contoso','Person','sAMAccountName','Username','seed'), D('contoso','Person','sAMAccountName','Username','import',['value']),
+  X('hr','Person','import',['firstName','lastName'],['DisplayName'],'Format-DisplayName.ps1'), D('contoso','Person','displayName','DisplayName','export'),
+  D('hr','Person','title','Title','import',['value','clear']), D('contoso','Person','title','Title','track'), D('contoso','Person','title','Title','export'),
+  D('hr','Person','status','EmploymentStatus','import',['value']),
+  X('contoso','Person','export',['userAccountControl','description','accountExpires'],['EmploymentStatus','AdUac'],'Disable-OnTermination.ps1'),
+  D('contoso','Person','userPrincipalName','UserPrincipalName','seed'), D('contoso','Person','userPrincipalName','UserPrincipalName','import',['value']),
+  D('hr','Person','departmentName','Department','import',['value','transparent']), D('contoso','Person','department','Department','cimport',['value'],'hr has no value'),
+  D('contoso','Person','department','Department','export'),
+  D('contoso','Person','userAccountControl','AdUac','import',['value']),
+  D('contoso','Person','lastLoginTimestamp','LastLogin','import',['value']),
+  D('contoso','Person','pwdLastSet','PasswordLastSet','import',['value']),
+  D('contoso','Person','lockoutTime','LockoutTime','import',['value','ignore']),
+  D('contoso','Person','accountExpires','AccountExpiration','import',['value','ignore']),
+  D('contoso','Account','sAMAccountName','SamAccountName','import',['value']),
+  D('contoso','Account','userPrincipalName','Upn','import',['value']),
+  D('contoso','Account','lastLoginTimestamp','LastLogon','import',['value']),
+  X('contoso','Account','import',['userAccountControl','accountExpires','description'],['Enabled','AccountType'],'Get-AccountState.ps1'),
+];
+const srcOf = f => isIn(f.kind) ? f.fields : f.props, tgtOf = f => isIn(f.kind) ? f.props : f.fields;
+const precedence = {};   // key "Class.Property" → World order (stored with the Class)
+function rankList(cls, prop) {
+  const imp = [...new Set(flows.filter(f => f.cls === cls && (f.kind === 'import' || f.kind === 'cimport') && f.props.includes(prop)).map(f => f.world))];
+  const order = (precedence[cls + '.' + prop] ?? []).filter(w => imp.includes(w));
+  return [...order, ...imp.filter(w => !order.includes(w))];
+}
+const rankOf = (cls, prop, world) => rankList(cls, prop).indexOf(world) + 1;
+
+// Point 1: an unconditional Import (or Export) of a Field ↔ Property pair makes the other flows in that direction redundant.
+const samePair = (f, g) => g.id !== f.id && g.mode === 'direct' && f.mode === 'direct' && g.world === f.world && g.cls === f.cls && g.fields[0] === f.fields[0] && g.props[0] === f.props[0];
+function redundantReason(f, k) {
+  const others = flows.filter(g => samePair(f, g));
+  if (isIn(k) && others.some(g => g.kind === 'import')) return `Already imported unconditionally`;
+  if (!isIn(k) && others.some(g => g.kind === 'export')) return `Already exported unconditionally`;
+  return '';
+}
+function setKind(f, k) {
+  f.kind = k; if (!isIn(k)) f.mods = []; if (k !== 'cimport' && k !== 'cexport') f.cond = '';
+  const dropped = flows.filter(g => samePair(f, g) && ((k === 'import' && isIn(g.kind)) || (k === 'export' && !isIn(g.kind))));
+  if (dropped.length) { flows = flows.filter(g => !dropped.includes(g));
+    toast(`Removed ${dropped.map(g => KIND_NAME[g.kind].toLowerCase()).join(', ')} — redundant with an unconditional ${KIND_NAME[k].toLowerCase()}`); }
+}
+
+// ---------- UI state ----------
+const ui = { cls:'Person', selProp:'Title', selRank:null, panel:null, page:'flow', selFlow:null, mappedOnly:false, dirty:false, toast:'' };
+const win = document.getElementById('win');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const glyph = k => icon(k, isIn(k) ? 'in' : 'out', KIND_NAME[k]);
+const modStr = f => f.mods.length ? `<span class="mods">${f.mods.map(m => icon(m, '', MODS[m][0])).join('')}</span>` : '';
+const showState = () => document.getElementById('state').textContent = JSON.stringify({ ui, syncRules, precedence, flows }, null, 1);
+function changed(dirty = true) { if (dirty) ui.dirty = true; showState(); render(); }
+let toastTimer;
+function toast(msg) { ui.toast = msg; clearTimeout(toastTimer); toastTimer = setTimeout(() => { ui.toast = ''; render(); }, 3500); }
+
+// ---------- chrome ----------
+function chrome(inner) {
+  return `<div class="titlebar"><div class="appicon"></div><div class="t">${ui.cls} — Contoso Identity.silo — Silo</div>
+      <div class="cap" id="theme" title="Toggle light/dark (prototype)" style="font-family:'Segoe UI Symbol'">◐</div>
+      <div class="cap">\uE921</div><div class="cap">\uE922</div><div class="cap close">\uE8BB</div></div>
+    <div class="menubar">${['File','Edit','View','Metaverse','Sync','Tools','Help'].map(m => `<span>${m}</span>`).join('')}</div>
+    <div class="toolbar">
+      <button class="tb"><span class="ico">\uE710</span>New Property</button><button class="tb"><span class="ico">\uE70F</span>Edit Class…</button>
+      <button class="tb"><span class="ico">\uE8CB</span>Precedence…</button><div class="sep"></div>
+      <button class="tb"><span class="ico">\uE768</span>Run Sequence ▾</button><button class="tb"><span class="ico">\uE72C</span>Refresh</button><div class="sep"></div>
+      <button class="tb"><span class="ico">\uE721</span>Search Metaverse</button>
+      <button class="tb" id="tbLegend" style="margin-left:auto"><span class="ico">\uE946</span>Icon legend</button></div>
+    <div class="main">${tree()}${inner}</div>
+    <div class="statusbar"><span>1,083 Person · 1,212 Account objects</span><span>contoso — DS (in) completed 2 min ago</span><span>hr — 3 Pending Export</span><span style="margin-left:auto">PROTOTYPE</span></div>`;
+}
+function tree() {
+  const n = (icon, text, indent, attrs = '') => `<div class="node" ${attrs} style="padding-left:${8 + indent * 16}px"><span class="ico">${icon}</span>${text}</div>`;
+  return `<div class="tree"><div class="hdr">Explorer</div>
+    ${n('\uE70D', '<b>Contoso Identity</b>', 0)}${n('\uE774', 'Metaverse', 1)}${n('\uE8D4', 'Classes', 2)}
+    ${Object.entries(classes).map(([c, C]) => `<div class="node ${ui.cls === c ? 'sel' : ''}" data-cls="${c}" style="padding-left:56px"><span class="ico">${C.icon}</span>${c}</div>`).join('')}
+    ${n('\uE716', 'Group', 3)}${n('\uE945', 'Enrichers', 2)}${n('\uE945', 'AD Object Enricher', 3)}${n('\uE909', 'Worlds', 1)}
+    ${Object.entries(worlds).map(([k, w]) => n(w.icon, `${k} <span class="muted">— ${esc(w.title)}</span>`, 3, `data-openworld="${k}"`)).join('')}
+    ${n('\uE916', 'Run Sequences', 1)}${n('\uE916', 'Nightly', 2)}${n('\uE943', 'Scripts', 1)}
+    ${[...new Set(flows.filter(f => f.mode === 'script').map(f => f.script))].map(s => n('\uE943', `<span class="mono">${esc(s)}</span>`, 2)).join('')}</div>`;
+}
+
+// ---------- Metaverse Class View ----------
+function flowLine(f, prop) {
+  const where = f.mode === 'script'
+    ? `${icon('script', '', 'Scripted flow')} <span class="wl" data-openworld="${f.world}" data-flow="${f.id}">${f.world}</span> <span class="mono">${esc(f.script)}</span>
+       <span class="muted">(${(isIn(f.kind) ? f.fields : f.fields).map(esc).join(', ')})</span>`
+    : `<span class="wl" data-openworld="${f.world}" data-flow="${f.id}">${f.world}</span><span class="mono">.${esc(f.fields[0])}</span>`;
+  const r = (f.kind === 'import' || f.kind === 'cimport') && rankList(f.cls, prop).length > 1 ? `<span class="rank">#${rankOf(f.cls, prop, f.world)}</span>` : '';
+  return `<div class="flowline" title="${KIND_NAME[f.kind]}${f.cond ? ' when ' + esc(f.cond) : ''}">${glyph(f.kind)} ${where}${r}${modStr(f)}</div>`;
+}
+function classView() {
+  const C = classes[ui.cls]; let rows = '', section = null;
+  for (const p of C.props) {
+    if (p.section !== section) { section = p.section;
+      rows += `<tr class="group"><td colspan="5">${section === ui.cls ? esc(section) : esc(section) + ' <span class="muted" style="font-weight:400">(Enricher)</span>'}<span class="rule"></span></td></tr>`; }
+    const fs = flows.filter(f => f.cls === ui.cls && f.props.includes(p.key)), ins = fs.filter(f => isIn(f.kind)), outs = fs.filter(f => !isIn(f.kind));
+    const sources = [p.config ? `<div class="flowline muted">${icon('identity', '', 'Identity')} <span class="mono">${esc(p.config)}</span></div>` : '',
+      p.derived ? `<div class="flowline muted">${icon('derived', 'dyn', 'Dynamic Value')} <span class="mono">${esc(p.derived)}</span></div>` : '', ...ins.map(f => flowLine(f, p.key))].join('');
+    rows += `<tr class="row ${ui.selProp === p.key ? 'sel' : ''}" data-prop="${p.key}">
+      <td class="${p.derived ? 'derived' : ''}">${esc(plabel(ui.cls, p.key))}</td><td class="${p.derived ? 'derived' : ''} muted">${esc(p.type)}</td>
+      <td>${sources || '<span class="muted">—</span>'}</td><td>${outs.map(f => flowLine(f, p.key)).join('') || '<span class="muted">—</span>'}</td><td class="muted">${esc(p.flags ?? (p.derived ? 'Derived' : ''))}</td></tr>`;
+  }
+  const sp = P(ui.cls, ui.selProp) ?? C.props[0]; ui.selProp = sp.key;
+  const ranks = rankList(ui.cls, sp.key), spFlows = flows.filter(f => f.cls === ui.cls && f.props.includes(sp.key));
+  const ruleWorlds = [...new Set(syncRules.filter(r => r.cls === ui.cls).map(r => r.world))];
+  return `<div class="doc">
+    <div class="tabs">${Object.entries(classes).map(([c, K]) => `<div class="tab ${c === ui.cls ? 'on' : 'muted'}" data-cls="${c}" style="cursor:pointer"><span class="ico">${K.icon}</span>${c}</div>`).join('')}</div>
+    <div class="classhead"><div class="big ico">${C.icon}</div><div><h1>${ui.cls}</h1>
+      <div style="margin-top:4px"><span class="muted">Class · inherits</span> <span class="pill">${C.inherits}</span>
+      ${C.includes.length ? `<span class="muted">· includes</span> ${C.includes.map(i => `<span class="pill enricher">${i}</span>`).join('')}` : ''}
+      <span class="muted">· Worlds</span> ${ruleWorlds.map(w => `<span class="pill world" data-openworld="${w}">${w}</span>`).join('')}</div></div></div>
+    <div class="split">
+      <div class="lv"><table><tr><th style="width:190px">Property</th><th style="width:100px">Type</th><th>Sources</th><th>Exports</th><th style="width:80px">Flags</th></tr>${rows}</table></div>
+      <div class="details">
+        <fieldset style="width:330px"><legend>Precedence — ${esc(plabel(ui.cls, sp.key))}</legend>
+          ${ranks.length ? `<div class="plist">${ranks.map((w, i) => `<div class="${ui.selRank === w ? 'sel' : ''}" data-rank="${w}"><span class="muted">${i + 1}</span>${w}<span class="muted">— ${esc(worlds[w].title)}</span></div>`).join('')}</div>
+            <button class="btn" id="up" ${ranks.indexOf(ui.selRank) > 0 ? '' : 'disabled'}>Move Up</button> <button class="btn" id="down" ${ui.selRank && ranks.indexOf(ui.selRank) < ranks.length - 1 ? '' : 'disabled'}>Move Down</button>`
+            : `<div class="muted" style="padding:8px 0">${sp.derived ? 'Derived Properties are computed, not imported.' : 'No World imports this Property.'}</div>`}
+        </fieldset>
+        <fieldset style="flex:1"><legend>Attribute Flows — ${esc(plabel(ui.cls, sp.key))}</legend>
+          <div class="plist" style="height:160px;margin-top:4px">${spFlows.map(f => `<div data-openworld="${f.world}" data-flow="${f.id}" title="Open in ${f.world}'s World Mapping Panel">${glyph(f.kind)} ${KIND_NAME[f.kind]}
+            ${f.mode === 'script' ? `${icon('script')} <span class="wl">${f.world}</span> <span class="mono">${esc(f.script)}</span> <span class="muted">${srcOf(f).length} → ${tgtOf(f).length}</span>`
+              : `<span class="wl">${f.world}</span><span class="mono">.${esc(f.fields[0])}</span>`}${f.cond ? `<span class="muted">when ${esc(f.cond)}</span>` : ''}${modStr(f)}</div>`).join('') || '<div class="muted">None</div>'}</div>
+        </fieldset>
+      </div></div></div>`;
+}
+
+// ---------- World Mapping Panel ----------
+const PAGES = [['connect','Connection'],['types','World Types'],['fields','World Fields'],['rule','Sync Rules'],['proj','Projection'],['join','Join'],
+               ['prov','Provisioning'],['flow','Attribute Flow'],['deprov','Deprovisioning'],['runs','Run Steps']];
+function panel() {
+  const w = ui.panel, W = worlds[w], rules = syncRules.filter(r => r.world === w);
+  let page = '';
+  if (ui.page === 'flow') page = flowPage(w, W, rules);
+  else if (ui.page === 'rule') page = `<h3>Sync Rules</h3><div class="lead">Each Sync Rule pairs ${esc(W.typeTerm.toLowerCase())} <b>${esc(W.type)}</b> with one Class.</div>
+      ${rules.map(r => `<fieldset style="margin-bottom:10px"><legend>${esc(W.type)} → ${r.cls}</legend><label><input type="radio" name="d${r.cls}"> Import only</label>
+        <label><input type="radio" name="d${r.cls}" checked> Import / export</label><label><input type="checkbox"> Recall on Disconnect</label></fieldset>`).join('')}`;
+  else if (ui.page === 'fields') page = `<h3>World Fields</h3><div class="lead">${esc(W.fieldTerm)}s Silo reads from ${esc(W.type)}. Unselected ones aren't imported and can't be mapped.</div>
+      <div class="grid"><table><tr><th style="width:30px"></th><th>${esc(W.fieldTerm)}</th><th>Used by flows</th></tr>${W.fields.map(x => `<tr><td><input type="checkbox" checked></td><td class="mono">${esc(x)}</td>
+      <td class="muted">${flows.filter(f => f.world === w && f.fields.includes(x)).length || ''}</td></tr>`).join('')}</table></div>`;
+  else page = `<h3>${PAGES.find(p => p[0] === ui.page)[1]}</h3><div class="lead">Not part of this prototype.</div>`;
+  return `<div class="scrim" id="scrim"></div><div class="panel">
+    <div class="phead"><span class="ico" style="font-size:20px">${W.icon}</span><div><h2>${w} — World Mapping Panel</h2><div class="muted">${esc(W.title)} · ${esc(W.kind)}</div></div>
+      <div style="margin-left:auto" class="muted">${esc(W.typeTerm)}</div><select><option>${esc(W.type)}</option></select></div>
+    <div class="pbody"><div class="pages">${PAGES.map(([k, t]) => `<div data-page="${k}" class="${ui.page === k ? 'on' : ''}">${t}</div>`).join('')}</div><div class="page">${page}</div></div>
+    <div class="pfoot"><span class="muted" style="margin-right:auto;align-self:center">${ui.dirty ? 'Unsaved changes' : ''}</span>
+      <button class="btn primary" id="ok">OK</button><button class="btn" id="cancel">Cancel</button><button class="btn" id="apply" ${ui.dirty ? '' : 'disabled'}>Apply</button></div></div>`;
+}
+function propOptions(cls, f, selected, forImport) {
+  return classes[cls].props.filter(p => !(p.derived && forImport)).map(p => `<option value="${p.key}" ${p.key === selected ? 'selected' : ''}>${esc(plabel(cls, p.key))}${p.section !== cls ? '  (Enricher)' : ''}</option>`).join('');
+}
+function directRow(f, w) {
+  return `<div class="frow ${f.id === ui.selFlow ? 'sel' : ''}" data-selflow="${f.id}">
+    <button class="btn" data-kind="${f.id}" style="min-width:170px;text-align:left;padding:2px 8px;display:flex;gap:6px;align-items:center" title="Change the flow kind">${glyph(f.kind)} ${KIND_NAME[f.kind]} <span style="margin-left:auto">▾</span></button>
+    <span class="muted">${isIn(f.kind) ? '→' : '←'}</span>
+    <select data-prop="${f.id}" style="width:170px">${propOptions(f.cls, f, f.props[0], isIn(f.kind))}</select>
+    ${isIn(f.kind) ? Object.entries(MODS).map(([m, [n, d]]) => `<button class="tog ${f.mods.includes(m) ? 'on' : ''}" data-mod="${f.id}:${m}" title="${n} — ${esc(d)}">${icon(m)}</button>`).join('') : '<span class="muted" style="font-size:12px">no modifiers on export</span>'}
+    ${(f.kind === 'import' || f.kind === 'cimport') && rankList(f.cls, f.props[0]).length > 1 ? `<span class="rank" title="Precedence">#${rankOf(f.cls, f.props[0], w)}</span>` : ''}</div>`;
+}
+// Point 2: a scripted flow lists any number of World Fields and Properties.
+function scriptRow(f, W) {
+  const chips = (list, kind) => list.map(v => `<span class="chip"><span class="${kind === 'fields' ? 'mono' : ''}">${esc(kind === 'fields' ? v : plabel(f.cls, v))}</span><button data-unchip="${f.id}:${kind}:${v}" title="Remove">✕</button></span>`).join('');
+  const adder = kind => { const all = kind === 'fields' ? W.fields : classes[f.cls].props.filter(p => !(p.derived && isIn(f.kind))).map(p => p.key);
+    const left = all.filter(v => !f[kind].includes(v)); if (!left.length) return '';
+    return `<select class="add" data-addchip="${f.id}:${kind}"><option value="">+ add</option>${left.map(v => `<option value="${v}">${esc(kind === 'fields' ? v : plabel(f.cls, v))}</option>`).join('')}</select>`; };
+  const side = (kind, label) => `<div style="flex:1;min-width:0"><div class="muted" style="font-size:11px">${label}</div>${chips(f[kind], kind)}${adder(kind)}</div>`;
+  const [srcKind, tgtKind] = isIn(f.kind) ? ['fields', 'props'] : ['props', 'fields'];
+  return `<div class="frow ${f.id === ui.selFlow ? 'sel' : ''}" data-selflow="${f.id}" style="align-items:flex-start;padding:6px 4px">
+    <button class="btn" data-kind="${f.id}" style="min-width:130px;text-align:left;padding:2px 8px;display:flex;gap:6px;align-items:center">${glyph(f.kind)} ${KIND_NAME[f.kind]} <span style="margin-left:auto">▾</span></button>
+    ${side(srcKind, isIn(f.kind) ? `Reads (${W.fieldTerm.toLowerCase()}s)` : 'Reads (Properties)')}
+    <span style="padding-top:14px">${icon('script', '', 'Script')}</span>
+    ${side(tgtKind, isIn(f.kind) ? 'Writes (Properties)' : `Writes (${W.fieldTerm.toLowerCase()}s)`)}
+    <button class="btn" style="min-width:0;margin-top:12px" title="Edit script"><span class="mono">${esc(f.script)}</span> …</button></div>`;
+}
+function flowPage(w, W, rules) {
+  const sel = flows.find(f => f.id === ui.selFlow && f.world === w);
+  let rows = '';
+  // Point 3: one World Type, several Classes — flows grouped by Sync Rule, as in MIM's "Object Type: user → person_X" rows.
+  for (const r of rules) {
+    const rf = flows.filter(f => f.world === w && f.cls === r.cls);
+    rows += `<tr class="rulehead"><td colspan="3"><span class="ico">${classes[r.cls].icon}</span>&nbsp; ${esc(W.typeTerm)} <span class="mono">${esc(W.type)}</span> → Class ${r.cls}
+      <span class="muted" style="font-weight:400">· ${rf.length} flows</span>
+      ${rules.length > 1 ? `<button class="btn" data-dropRule="${r.cls}" style="float:right;min-width:0;padding:0 8px;font-weight:400">Remove Sync Rule</button>` : ''}</td></tr>`;
+    for (const x of W.fields) {
+      const fs = rf.filter(f => f.mode === 'direct' && f.fields[0] === x);
+      if (ui.mappedOnly && !fs.length) continue;
+      rows += `<tr class="${fs.length ? '' : 'unmapped'}"><td class="mono" style="width:170px;padding-top:8px">${esc(x)}</td><td>${fs.map(f => directRow(f, w)).join('')}</td>
+        <td style="width:40px;padding-top:6px"><button class="tog" data-add="${r.cls}:${x}" title="Add a flow for ${esc(x)}">+</button></td></tr>`;
+    }
+    const sf = rf.filter(f => f.mode === 'script');
+    rows += `<tr class="subhead"><td colspan="3">Scripted flows — ${r.cls}</td></tr><tr><td colspan="2">${sf.map(f => scriptRow(f, W)).join('') || '<span class="muted">None</span>'}</td>
+      <td style="width:40px"><button class="tog" data-addscript="${r.cls}" title="Add a scripted flow">+</button></td></tr>`;
+  }
+  const free = Object.keys(classes).filter(c => !rules.some(r => r.cls === c));
+  rows += `<tr><td colspan="3" style="padding:10px">${free.length ? `<select id="newRuleCls">${free.map(c => `<option>${c}</option>`).join('')}</select> <button class="btn" id="addRule">Add Sync Rule</button>
+    <span class="muted">— map ${esc(W.type)} to another Class</span>` : `<span class="muted">${esc(W.type)} has a Sync Rule for every Class.</span>`}</td></tr>`;
+  const cond = sel && (sel.kind === 'cimport' || sel.kind === 'cexport');
+  const det = sel ? `<fieldset class="flowdetail"><legend>Flow details — ${KIND_NAME[sel.kind]} ${sel.mode === 'script' ? `script ${esc(sel.script)}` : isIn(sel.kind)
+      ? `${w}.${esc(sel.fields[0])} → ${sel.cls}.${esc(plabel(sel.cls, sel.props[0]))}` : `${sel.cls}.${esc(plabel(sel.cls, sel.props[0]))} → ${w}.${esc(sel.fields[0])}`}</legend>
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:8px"><span style="width:80px" class="muted">Condition</span>
+        <input type="text" id="cond" style="flex:1" value="${esc(sel.cond)}" placeholder="${cond ? 'Expression, e.g. hr has no value' : 'Only conditional flows have a condition'}" ${cond ? '' : 'disabled'}></div>
+      <div style="display:flex;gap:12px;align-items:center"><span style="width:80px" class="muted">Mapping</span>
+        <label><input type="radio" name="src" ${sel.mode === 'direct' ? 'checked' : ''} disabled> Direct</label><label><input type="radio" name="src" ${sel.mode === 'script' ? 'checked' : ''} disabled> Script</label>
+        <span class="muted" style="margin-left:auto">${isIn(sel.kind) ? `Values merge with each Property's Combinator` : `Exports only what differs from ${w}'s Shadow Values`}</span></div>
+    </fieldset>` : `<div class="muted" style="padding:10px 2px">Select a flow to see its condition and mapping.</div>`;
+  return `<h3>Attribute Flow</h3><div class="lead">How values move between ${esc(w)}'s ${esc(W.fieldTerm.toLowerCase())}s and each Class it syncs with.
+      <label style="float:right;margin:0"><input type="checkbox" id="mappedOnly" ${ui.mappedOnly ? 'checked' : ''}> Mapped ${esc(W.fieldTerm.toLowerCase())}s only</label></div>
+    <div class="grid"><table><tr><th>${esc(W.fieldTerm)}</th><th>Flows</th><th></th></tr>${rows}</table></div>${det}<div style="height:12px"></div>`;
+}
+function kindMenu(ev, id) {
+  closePop(); const f = flows.find(f => f.id === id), r = ev.currentTarget.getBoundingClientRect();
+  const kinds = f.mode === 'script' ? ['import', 'export'] : Object.keys(KIND_NAME);
+  const pop = document.createElement('div'); pop.className = 'pop'; pop.style.left = r.left + 'px'; pop.style.top = (r.bottom + 2) + 'px';
+  pop.innerHTML = kinds.map((k, i) => { const why = f.mode === 'direct' && k !== f.kind ? redundantReason(f, k) : '';
+      return `${i === 3 || (f.mode === 'script' && i === 1) ? '<hr>' : ''}<div ${why ? `class="dis" title="${why}"` : `data-k="${k}"`}>${glyph(k)} ${KIND_NAME[k]}${why ? ` <span style="font-size:11px">— ${why.toLowerCase()}</span>` : ''}</div>`; }).join('')
+    + `<hr><div data-k="">✕&nbsp; Remove flow</div>`;
+  pop.onclick = e => { const k = e.target.closest('[data-k]')?.dataset.k; if (k === undefined) return;
+    if (k === '') flows = flows.filter(x => x.id !== id); else if (f.mode === 'script') f.kind = k; else setKind(f, k);
+    closePop(); changed(); };
+  document.body.appendChild(pop);
+  setTimeout(() => document.addEventListener('mousedown', function off(e) { if (!pop.contains(e.target)) { closePop(); document.removeEventListener('mousedown', off); } }), 0);
+}
+const closePop = () => document.querySelectorAll('.pop').forEach(p => p.remove());
+
+// ---------- render + wiring ----------
+let snapshot = null;
+const snap = () => JSON.stringify({ flows, precedence, syncRules });
+function restore(s) { s = JSON.parse(s); flows = s.flows; syncRules = s.syncRules; Object.keys(precedence).forEach(k => delete precedence[k]); Object.assign(precedence, s.precedence); }
+function openWorld(w, flowId) { if (!ui.panel) snapshot = snap(); ui.panel = w; ui.page = 'flow'; ui.selFlow = flowId ?? null; changed(false); }
+function closePanel(keep) { if (!keep && snapshot) restore(snapshot); ui.panel = null; ui.dirty = false; snapshot = null; changed(false); }
+function render() {
+  closePop();
+  win.innerHTML = chrome(classView()) + (ui.panel ? panel() : '') + (ui.toast ? `<div class="toast">${esc(ui.toast)}</div>` : '');
+  const $ = s => win.querySelectorAll(s), one = s => win.querySelector(s);
+  one('#theme').onclick = () => document.body.classList.toggle('light');
+  one('#tbLegend').onclick = legend;
+  $('[data-cls]').forEach(e => e.onclick = () => { ui.cls = e.dataset.cls; ui.selProp = null; ui.selRank = null; changed(false); });
+  $('[data-openworld]').forEach(e => e.onclick = ev => { ev.stopPropagation(); openWorld(e.dataset.openworld, e.dataset.flow ? +e.dataset.flow : null); });
+  $('tr.row').forEach(r => r.onclick = () => { ui.selProp = r.dataset.prop; ui.selRank = null; changed(false); });
+  $('[data-rank]').forEach(r => r.onclick = () => { ui.selRank = r.dataset.rank; changed(false); });
+  const move = d => { const l = rankList(ui.cls, ui.selProp), i = l.indexOf(ui.selRank); [l[i], l[i + d]] = [l[i + d], l[i]]; precedence[ui.cls + '.' + ui.selProp] = l; changed(false); };
+  one('#up')?.addEventListener('click', () => move(-1)); one('#down')?.addEventListener('click', () => move(1));
+  if (!ui.panel) return;
+  one('#scrim').onclick = () => closePanel(false); one('#cancel').onclick = () => closePanel(false); one('#ok').onclick = () => closePanel(true);
+  one('#apply').onclick = () => { snapshot = snap(); ui.dirty = false; changed(false); };
+  $('[data-page]').forEach(p => p.onclick = () => { ui.page = p.dataset.page; changed(false); });
+  one('#mappedOnly')?.addEventListener('change', e => { ui.mappedOnly = e.target.checked; changed(false); });
+  $('[data-selflow]').forEach(r => r.onclick = e => { if (e.target.closest('button,select')) return; ui.selFlow = +r.dataset.selflow; changed(false); });
+  $('[data-kind]').forEach(b => b.onclick = e => { ui.selFlow = +b.dataset.kind; kindMenu(e, +b.dataset.kind); });
+  $('[data-prop]').forEach(s => s.onchange = () => { flows.find(f => f.id == s.dataset.prop).props = [s.value]; changed(); });
+  $('[data-mod]').forEach(c => c.onclick = () => { const [id, m] = c.dataset.mod.split(':'), f = flows.find(f => f.id == id);
+    f.mods = f.mods.includes(m) ? f.mods.filter(x => x !== m) : [...f.mods, m]; ui.selFlow = f.id; changed(); });
+  $('[data-add]').forEach(b => b.onclick = () => { const [cls, field] = b.dataset.add.split(':');
+    const taken = new Set(flows.filter(f => f.world === ui.panel && f.cls === cls && f.mode === 'direct' && f.fields[0] === field && f.kind === 'import').map(f => f.props[0]));
+    const prop = classes[cls].props.find(p => !p.derived && !taken.has(p.key))?.key; if (!prop) return;
+    const f = D(ui.panel, cls, field, prop, 'import', ['value']); flows.push(f); setKind(f, 'import'); f.mods = ['value']; ui.selFlow = f.id; changed(); });
+  $('[data-addscript]').forEach(b => b.onclick = () => { const f = X(ui.panel, b.dataset.addscript, 'import', [], [], 'New-Flow.ps1'); flows.push(f); ui.selFlow = f.id; changed(); });
+  $('[data-unchip]').forEach(b => b.onclick = () => { const [id, kind, v] = b.dataset.unchip.split(':'), f = flows.find(f => f.id == id); f[kind] = f[kind].filter(x => x !== v); changed(); });
+  $('[data-addchip]').forEach(s => s.onchange = () => { const [id, kind] = s.dataset.addchip.split(':'), f = flows.find(f => f.id == id); if (s.value) f[kind].push(s.value); changed(); });
+  $('[data-dropRule]').forEach(b => b.onclick = () => { const c = b.dataset.droprule; syncRules = syncRules.filter(r => !(r.world === ui.panel && r.cls === c));
+    flows = flows.filter(f => !(f.world === ui.panel && f.cls === c)); changed(); });
+  one('#addRule')?.addEventListener('click', () => { syncRules.push({ world:ui.panel, cls:one('#newRuleCls').value }); changed(); });
+  one('#cond')?.addEventListener('change', e => { flows.find(f => f.id === ui.selFlow).cond = e.target.value; changed(); });
+}
+function legend(e) {
+  closePop(); const r = e.currentTarget.getBoundingClientRect(), pop = document.createElement('div'); pop.className = 'pop';
+  pop.style.right = (innerWidth - r.right) + 'px'; pop.style.top = (r.bottom + 4) + 'px'; pop.style.padding = '10px 14px';
+  const row = (n, cls, label) => `<div style="padding:3px 0">${icon(n, cls)} ${label}</div>`;
+  pop.innerHTML = `<div style="display:flex;gap:28px"><div><b>Attribute Flows</b>${Object.keys(KIND_NAME).map(k => row(k, isIn(k) ? 'in' : 'out', KIND_NAME[k])).join('')}
+    <b style="display:block;margin-top:8px">Other</b>${row('script', '', 'Scripted flow')}${row('identity', '', 'Identity')}${row('derived', 'dyn', 'Dynamic Value / Derived')}</div>
+    <div style="color:var(--warn)"><b style="color:var(--text)">Flow Modifiers</b>${Object.entries(MODS).map(([m, [n]]) => row(m, '', `<span style="color:var(--text)">${n}</span>`)).join('')}</div></div>`;
+  document.body.appendChild(pop);
+  setTimeout(() => document.addEventListener('mousedown', function off(ev) { if (!pop.contains(ev.target)) { closePop(); document.removeEventListener('mousedown', off); } }), 0);
+}
+document.getElementById('stateToggle').onclick = () => { const s = document.getElementById('state'); s.hidden = !s.hidden; };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.panel) closePanel(false); });
+showState(); render();
+</script>
+</body>
+</html>
